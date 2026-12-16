@@ -1,6 +1,7 @@
 (() => {
   const {modes, goal, prepare, emptyProgress, parseProgress, streak, record, completed, makeQuestion} = HanjaQuiz;
   const rewards = {grade5: 1, jun4: 2, grade4: 4, jun3: 8, grade3: 16};
+  const withdrawalUnit = 1000;
   const levels = [
     {id: "grade5", label: "5급", raw: window.HANJA_DATA},
     ...Object.entries(window.HANJA_LEVEL_DATA ?? {}).map(([id, raw]) => ({id, label: raw[0].grade, raw})),
@@ -32,6 +33,7 @@
   let options = [];
   let busy = false;
   let answered = false;
+  let withdrawalMessage = "";
 
   function node(tag, className, text) {
     const element = document.createElement(tag);
@@ -100,22 +102,57 @@
     return update();
   }
 
+  function earnedTotal(snapshots = levels.map(progressFor)) {
+    return snapshots.every(Boolean)
+      ? snapshots.reduce((sum, {correctCounts}, index) =>
+        sum + (correctCounts.character + correctCounts.meaning) * levels[index].reward, 0)
+      : null;
+  }
+
+  function won(amount) {
+    return amount == null ? "—" : amount.toLocaleString("ko-KR") + "원";
+  }
+
+  function withdrawalSummary(total) {
+    const withdrawn = account.uid ? account.withdrawals?.total : 0;
+    // Progress and withdrawal updates arrive separately from other devices.
+    const balance = total == null || withdrawn == null || total < withdrawn ? null : total - withdrawn;
+    const max = Math.floor((balance ?? 0) / withdrawalUnit) * withdrawalUnit;
+    return {withdrawn, balance, max};
+  }
+
+  function updateWallet(total) {
+    const {withdrawn, balance, max} = withdrawalSummary(total);
+    const note = app.querySelector("[data-withdrawal-note]");
+    app.querySelector("[data-withdrawn]").textContent = won(withdrawn);
+    app.querySelector("[data-balance]").textContent = won(balance);
+    app.querySelector("[data-withdraw]").disabled =
+      !cloud || account.phase !== "ready" || account.withdrawals?.status !== "ready" || max < withdrawalUnit;
+    note.textContent = withdrawalMessage || (account.phase === "initializing"
+      ? "계정 연결을 확인하는 중이에요."
+      : !account.uid
+      ? "출금 기록을 저장하려면 Google로 로그인하세요."
+      : account.withdrawals?.status === "error"
+      ? "출금 기록을 불러오지 못했어요. 새로고침해 주세요."
+      : balance == null
+      ? "출금 잔액을 확인하는 중이에요."
+      : "1,000원 단위로 출금할 수 있어요.");
+  }
+
   function updateHeader() {
     libraryButton.hidden = !level;
     libraryButton.disabled = !canStudy();
     const current = progressFor(level);
     mastery.textContent = current ? completed(entries, current).length : "—";
     const snapshots = levels.map(candidate => progressFor(candidate));
-    const total = snapshots.every(Boolean)
-      ? snapshots.reduce((sum, {correctCounts}, index) =>
-        sum + (correctCounts.character + correctCounts.meaning) * levels[index].reward, 0)
-      : null;
+    const total = earnedTotal(snapshots);
     for (const number of app.querySelectorAll("[data-correct]")) {
       const field = number.dataset.correct;
       const amount = field === "total" ? total : (current ? current.correctCounts[field] * level.reward : null);
-      number.textContent = amount == null ? "—" : amount.toLocaleString("ko-KR") + "원";
+      number.textContent = won(amount);
     }
     if (view === "grades") {
+      updateWallet(total);
       for (const [index, candidate] of levels.entries()) {
         const card = app.querySelector(`[data-grade="${candidate.id}"]`);
         const saved = snapshots[index];
@@ -144,6 +181,84 @@
     element.focus();
   }
 
+  function openWithdrawal() {
+    const {withdrawn, max} = withdrawalSummary(earnedTotal());
+    if (account.phase !== "ready" || !cloud || account.withdrawals?.status !== "ready" || max < withdrawalUnit) return;
+    const owner = account.uid;
+    const dialog = node("dialog", "withdraw-dialog");
+    dialog.setAttribute("aria-labelledby", "withdraw-title");
+    const form = node("form", "withdraw-form");
+    const title = node("h2", "", "적립금 출금");
+    title.id = "withdraw-title";
+    const note = node("p", "", "출금은 보호자에게 받은 용돈을 앱에 기록하는 기능이에요.");
+    const limit = node("p", "withdraw-limit", "출금 가능 금액 " + won(max));
+    const label = node("label", "", "출금할 금액 (원)");
+    label.htmlFor = "withdraw-amount";
+    const amount = node("input");
+    amount.id = "withdraw-amount";
+    amount.type = "number";
+    amount.inputMode = "numeric";
+    amount.required = true;
+    amount.min = withdrawalUnit;
+    amount.step = withdrawalUnit;
+    amount.max = max;
+    amount.value = withdrawalUnit;
+    const decrease = button("−", "quiet", () => { amount.stepDown(); updateControls(); });
+    decrease.setAttribute("aria-label", "1,000원 줄이기");
+    const increase = button("+", "quiet", () => { amount.stepUp(); updateControls(); });
+    increase.setAttribute("aria-label", "1,000원 늘리기");
+    const stepper = node("div", "withdraw-stepper");
+    stepper.append(decrease, amount, increase);
+    const controls = node("div", "withdraw-controls");
+    const cancel = button("취소", "quiet", () => dialog.close());
+    const submit = node("button", "primary", "출금 기록하기");
+    submit.type = "submit";
+    controls.append(cancel, submit);
+    let saving = false;
+
+    function updateControls() {
+      const value = amount.valueAsNumber;
+      decrease.disabled = saving || value <= withdrawalUnit;
+      increase.disabled = saving || value >= max;
+      submit.disabled = saving || !amount.validity.valid;
+    }
+
+    amount.addEventListener("input", updateControls);
+    dialog.addEventListener("close", () => dialog.remove());
+    dialog.addEventListener("cancel", event => { if (saving) event.preventDefault(); });
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      if (saving || !form.reportValidity()) return;
+      const value = amount.valueAsNumber;
+      saving = true;
+      cancel.disabled = amount.disabled = true;
+      submit.textContent = "기록 중…";
+      updateControls();
+      let message;
+      try {
+        await cloud.withdraw(value, withdrawn);
+        message = won(value) + " 출금을 기록했어요.";
+      } catch (error) {
+        message = error.message === "withdrawal-changed"
+          ? "다른 기기에서 출금 기록이 바뀌었어요. 잔액을 확인해 주세요."
+          : error.message === "withdrawal-balance"
+          ? "출금할 수 있는 잔액이 부족해요."
+          : "출금 결과를 확인하지 못했어요. 잔액을 확인한 뒤 다시 시도해 주세요.";
+      }
+      dialog.close();
+      if (account.uid === owner) {
+        withdrawalMessage = message;
+        updateHeader();
+      }
+    });
+    form.append(title, note, limit, label, stepper, controls);
+    dialog.append(form);
+    app.append(dialog);
+    updateControls();
+    dialog.showModal();
+    amount.focus();
+  }
+
   function showGrades(moveFocus = true) {
     level = null;
     entries = [];
@@ -155,11 +270,27 @@
     const heading = node("h1", "", "어떤 급수를 공부할까요?");
     const description = node("div");
     description.append(heading, node("p", "", "대한검정회 선정한자를 급수별로 익혀요."));
-    const balance = node("div", "grade-balance");
-    const amount = node("strong", "", "—");
-    amount.dataset.correct = "total";
-    balance.append(node("span", "", "전체 누적 적립금"), amount);
-    intro.append(description, balance);
+    intro.append(description);
+    const wallet = node("section", "grade-wallet");
+    wallet.setAttribute("aria-label", "적립금");
+    const totals = node("dl", "wallet-totals");
+    for (const [label, key, value] of [
+      ["전체 누적 적립금", "data-correct", "total"],
+      ["누적 출금액", "data-withdrawn", ""],
+      ["잔액", "data-balance", ""],
+    ]) {
+      const item = node("div", key === "data-balance" ? "wallet-balance" : "");
+      const amount = node("dd", "", "—");
+      amount.setAttribute(key, value);
+      item.append(node("dt", "", label), amount);
+      totals.append(item);
+    }
+    const withdraw = button("출금하기", "primary", openWithdrawal);
+    withdraw.dataset.withdraw = "";
+    const note = node("p", "wallet-note");
+    note.dataset.withdrawalNote = "";
+    note.setAttribute("role", "status");
+    wallet.append(totals, withdraw, note);
     const grid = node("div", "grade-grid");
     for (const candidate of levels) {
       const choice = button("", "grade-choice", () => selectLevel(candidate));
@@ -180,7 +311,7 @@
     }
     const sources = node("a", "grade-sources", "자료 출처");
     sources.href = "./data-sources.txt";
-    page.append(intro, grid, sources);
+    page.append(intro, wallet, grid, sources);
     setView("grades", page);
     cloudMessage.hidden = true;
     updateCloudPanel();
@@ -456,6 +587,10 @@
 
   function onAccountChange(next) {
     const switched = account.uid !== next.uid;
+    if (switched) {
+      withdrawalMessage = "";
+      app.querySelector("dialog[open]")?.close();
+    }
     const previousPhase = account.phase;
     const previousProgress = progressFor(level);
     account = next;
@@ -506,9 +641,10 @@
   showGrades(false);
   if (usesCloud) {
     updateCloudPanel();
-    import("./firebase-sync.js?v=overview-1").then(({connectDashboard}) => {
+    import("./firebase-sync.js?v=withdrawal-1").then(({connectDashboard}) => {
       cloud = connectDashboard(levels, onAccountChange);
       updateCloudPanel();
+      updateHeader();
     }).catch(() => onAccountChange({phase: "unavailable", uid: null}));
   }
 })();

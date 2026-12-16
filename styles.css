@@ -39,9 +39,27 @@ button:disabled { cursor: default; }
 .grade-intro { display: flex; align-items: center; justify-content: space-between; gap: clamp(16px, 4vw, 42px); padding: clamp(22px, 4vw, 46px); color: #fff; background: linear-gradient(120deg, #142a3a, #245269); border-radius: 24px; }
 .grade-intro h1 { font-size: clamp(2.1rem, 4.4vw, 3.5rem); letter-spacing: -.045em; line-height: 1.15; }
 .grade-intro p { color: #e5edf0; margin-top: 8px; font-size: clamp(1rem, 1.7vw, 1.2rem); }
-.grade-balance { flex-shrink: 0; display: grid; gap: 2px; min-width: clamp(155px, 19vw, 220px); padding: 12px 17px; border: 1px solid #ffffff55; border-radius: 14px; background: #ffffff12; }
-.grade-balance span { font-weight: 700; color: #e5edf0; }
-.grade-balance strong { color: #ffdc9e; font-size: clamp(1.65rem, 3.2vw, 2.6rem); font-variant-numeric: tabular-nums; line-height: 1.24; }
+.grade-wallet { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 10px 18px; padding: clamp(12px, 2vw, 20px); border: 1px solid var(--line); border-radius: 18px; background: white; }
+.wallet-totals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 12px; margin: 0; }
+.wallet-totals > div { padding: 8px clamp(6px, 1.2vw, 14px); }
+.wallet-totals dt { color: var(--muted); font-weight: 700; font-size: clamp(.8rem, 1.5vw, 1rem); }
+.wallet-totals dd { margin: 2px 0 0; color: var(--blue); font-weight: 800; font-size: clamp(1.2rem, 3vw, 2.1rem); font-variant-numeric: tabular-nums; line-height: 1.2; }
+.wallet-totals .wallet-balance { background: #e7f2ec; border-radius: 10px; }
+.wallet-balance dd { color: var(--green); }
+.grade-wallet > .primary { min-width: 114px; }
+.wallet-note { grid-column: 1 / -1; color: var(--muted); font-size: .9rem; }
+.withdraw-dialog { color: var(--ink); border: 1px solid var(--line); border-radius: 18px; width: min(100% - 36px, 440px); max-height: calc(100% - 36px); padding: clamp(16px, 4vw, 26px); }
+.withdraw-dialog::backdrop { background: #152b3bb3; }
+.withdraw-form { display: grid; gap: 12px; }
+.withdraw-form p { color: var(--muted); }
+.withdraw-form .withdraw-limit { color: var(--green); font-weight: 700; }
+.withdraw-form label { font-weight: 700; }
+.withdraw-stepper { display: grid; grid-template-columns: 52px minmax(0, 1fr) 52px; gap: 8px; }
+.withdraw-stepper button { font-size: 1.4rem; }
+.withdraw-stepper button:disabled { opacity: .5; }
+.withdraw-stepper input { width: 100%; min-height: 48px; border: 1px solid var(--line); border-radius: 11px; font-family: inherit; font-size: 1.25rem; font-weight: 700; color: var(--ink); text-align: center; }
+.withdraw-stepper input:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.withdraw-controls { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .grade-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: clamp(10px, 1.6vw, 18px); }
 .grade-choice { min-height: clamp(120px, 16vw, 172px); display: grid; align-content: center; gap: 5px; padding: clamp(12px, 1.75vw, 22px); border: 1px solid var(--line); border-radius: 18px; background: #fff; color: var(--blue); text-align: left; }
 .grade-choice:first-child { background: #eaf2f8; border-color: #bed1de; }
@@ -58,7 +76,9 @@ button:disabled { cursor: default; }
 .grade-back:hover { background: #ffffff21; }
 @media (max-width: 650px) {
   .grade-intro { align-items: stretch; flex-direction: column; }
-  .grade-balance { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .wallet-totals { grid-column: 1 / -1; }
+  .wallet-note { grid-column: 1; grid-row: 2; }
+  .grade-wallet > .primary { grid-column: 2; grid-row: 2; }
   .grade-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .grade-choice:first-child { grid-column: 1 / -1; }
 }

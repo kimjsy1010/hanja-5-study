@@ -15,8 +15,9 @@ auth.languageCode = "ko";
 const db = getFirestore(app);
 const directions = ["character", "meaning"];
 const {emptyProgress, readCorrectCounts, goal, record} = globalThis.HanjaQuiz;
+const withdrawalUnit = 1000;
 
-function connectDocuments(onChange) {
+function connectDocuments(onChange, withWithdrawals = false) {
   let levels = [];
   let authReady = false;
   let uid = null;
@@ -24,11 +25,24 @@ function connectDocuments(onChange) {
   const savedLevels = new Map();
   let watches = [];
   let generation = 0;
+  let withdrawals;
 
   function referenceFor(owner, target) {
     return target.legacy
       ? doc(db, "studyProgress", owner)
       : doc(db, "studyProgress", owner, "levels", target.id);
+  }
+
+  function withdrawalReference(owner) {
+    return doc(db, "studyProgress", owner, "rewards", "withdrawals");
+  }
+
+  function withdrawnTotal(snapshot) {
+    const total = snapshot.data()?.total ?? 0;
+    if (!Number.isSafeInteger(total) || total < 0 || total % withdrawalUnit !== 0) {
+      throw new Error("Invalid withdrawal record.");
+    }
+    return total;
   }
 
   function readDocument(snapshot, target) {
@@ -49,7 +63,8 @@ function connectDocuments(onChange) {
     const progressByLevel = Object.fromEntries(
       [...savedLevels].map(([id, {progress}]) => [id, progress])
     );
-    onChange({phase, uid, progressByLevel});
+    const state = {phase, uid, progressByLevel};
+    onChange(withWithdrawals ? {...state, withdrawals} : state);
   }
 
   function accept(target, saved, current) {
@@ -64,6 +79,7 @@ function connectDocuments(onChange) {
     watches = [];
     savedLevels.clear();
     uid = user?.uid ?? null;
+    withdrawals = undefined;
     if (!authReady) return;
     if (!uid) {
       publish("guest");
@@ -74,9 +90,10 @@ function connectDocuments(onChange) {
       return;
     }
     publish("loading");
+    const owner = uid;
     try {
       const documents = await Promise.all(levels.map(async target => {
-        const reference = referenceFor(uid, target);
+        const reference = referenceFor(owner, target);
         const saved = readDocument(await getDocFromServer(reference), target);
         return {target, reference, saved};
       }));
@@ -89,6 +106,22 @@ function connectDocuments(onChange) {
       }, () => {
         if (current === generation) publish("error");
       }));
+      if (withWithdrawals) {
+        const setWithdrawals = next => {
+          if (current !== generation || (withdrawals?.status === next.status && withdrawals.total === next.total)) return;
+          if (next.status === "ready" && next.total < withdrawals?.total) return;
+          withdrawals = next;
+          publish(phase);
+        };
+        watches.push(onSnapshot(withdrawalReference(owner), {includeMetadataChanges: true}, snapshot => {
+          if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
+          try {
+            setWithdrawals({status: "ready", total: withdrawnTotal(snapshot)});
+          } catch {
+            setWithdrawals({status: "error"});
+          }
+        }, () => setWithdrawals({status: "error"})));
+      }
       publish("ready");
     } catch {
       if (current === generation) publish("error");
@@ -116,6 +149,42 @@ function connectDocuments(onChange) {
     return saved.result;
   }
 
+  async function withdraw(amount, expectedTotal) {
+    const owner = uid;
+    const current = generation;
+    const checkAccount = () => {
+      if (!withWithdrawals || phase !== "ready" || !owner || generation !== current || auth.currentUser?.uid !== owner) {
+        throw new Error("No active study account.");
+      }
+    };
+    checkAccount();
+    if (!Number.isSafeInteger(amount) || amount < withdrawalUnit || amount % withdrawalUnit !== 0) {
+      throw new Error("Invalid withdrawal amount.");
+    }
+    const reference = withdrawalReference(owner);
+    const total = await runTransaction(db, async transaction => {
+      checkAccount();
+      const previous = withdrawnTotal(await transaction.get(reference));
+      if (previous !== expectedTotal) throw new Error("withdrawal-changed");
+      const documents = await Promise.all(levels.map(target => transaction.get(referenceFor(owner, target))));
+      checkAccount();
+      const earned = documents.reduce((sum, snapshot, index) => {
+        const {character, meaning} = readCorrectCounts(snapshot.data()?.correctCounts);
+        return sum + (character + meaning) * levels[index].reward;
+      }, 0);
+      const next = previous + amount;
+      if (!Number.isSafeInteger(next) || next > earned) throw new Error("withdrawal-balance");
+      transaction.set(reference, {total: next});
+      return next;
+    });
+    checkAccount();
+    if (withdrawals?.status !== "ready" || withdrawals.total < total) {
+      withdrawals = {status: "ready", total};
+      publish(phase);
+    }
+    return total;
+  }
+
   onAuthStateChanged(auth, user => {
     authReady = true;
     return load(user);
@@ -128,6 +197,7 @@ function connectDocuments(onChange) {
     },
     logout() { return signOut(auth); },
     retry() { return load(auth.currentUser); },
+    withdraw,
     selectLevels(targets) {
       levels = targets;
       return load(auth.currentUser);
@@ -157,7 +227,7 @@ function connectDocuments(onChange) {
 }
 
 export function connectDashboard(levels, onChange) {
-  const connection = connectDocuments(onChange);
+  const connection = connectDocuments(onChange, true);
   connection.selectLevels(levels);
   return connection;
 }
