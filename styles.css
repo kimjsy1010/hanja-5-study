@@ -41,11 +41,16 @@ button:disabled { cursor: default; }
 .grade-intro p { color: #e5edf0; margin-top: 8px; font-size: clamp(1rem, 1.7vw, 1.2rem); }
 .grade-wallet { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 10px 18px; padding: clamp(12px, 2vw, 20px); border: 1px solid var(--line); border-radius: 18px; background: white; }
 .wallet-totals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 12px; margin: 0; }
-.wallet-totals > div { padding: 8px clamp(6px, 1.2vw, 14px); }
-.wallet-totals dt { color: var(--muted); font-weight: 700; font-size: clamp(.8rem, 1.5vw, 1rem); }
-.wallet-totals dd { margin: 2px 0 0; color: var(--blue); font-weight: 800; font-size: clamp(1.2rem, 3vw, 2.1rem); font-variant-numeric: tabular-nums; line-height: 1.2; }
+.wallet-tile { display: grid; align-content: center; padding: 8px clamp(6px, 1.2vw, 14px); }
+.wallet-label { color: var(--muted); font-weight: 700; font-size: clamp(.8rem, 1.5vw, 1rem); }
+.wallet-amount { margin-top: 2px; color: var(--blue); font-weight: 800; font-size: clamp(1.2rem, 3vw, 2.1rem); font-variant-numeric: tabular-nums; line-height: 1.2; }
+.wallet-history { border: 1px solid #c3d7e3; border-radius: 10px; background: #eef5fa; text-align: left; }
+.wallet-history .wallet-label { color: var(--blue); }
+.wallet-history .wallet-label::after { content: ""; display: inline-block; width: .4em; height: .4em; margin: 0 .15em .15em .4em; border-top: 2px solid currentColor; border-right: 2px solid currentColor; transform: rotate(45deg); }
+.wallet-history:hover:not(:disabled) { background: #e2eff7; }
+.wallet-history:disabled { opacity: .68; }
 .wallet-totals .wallet-balance { background: #e7f2ec; border-radius: 10px; }
-.wallet-balance dd { color: var(--green); }
+.wallet-balance .wallet-amount { color: var(--green); }
 .grade-wallet > .primary { min-width: 114px; }
 .wallet-note { grid-column: 1 / -1; color: var(--muted); font-size: .9rem; }
 .withdraw-dialog { color: var(--ink); border: 1px solid var(--line); border-radius: 18px; width: min(100% - 36px, 440px); max-height: calc(100% - 36px); padding: clamp(16px, 4vw, 26px); }
@@ -60,6 +65,17 @@ button:disabled { cursor: default; }
 .withdraw-stepper input { width: 100%; min-height: 48px; border: 1px solid var(--line); border-radius: 11px; font-family: inherit; font-size: 1.25rem; font-weight: 700; color: var(--ink); text-align: center; }
 .withdraw-stepper input:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 .withdraw-controls { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.withdrawal-history { width: min(100% - 36px, 530px); }
+.history-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.history-status:not(:empty), .history-earlier { margin-top: 14px; color: var(--muted); }
+.history-earlier { padding: 10px 12px; border-radius: 10px; background: #eef5fa; }
+.history-earlier strong, .history-list strong { color: var(--blue); }
+.history-list { list-style: none; margin: 12px 0 0; padding: 0; }
+.history-list:empty { margin: 0; }
+.history-list li { display: flex; justify-content: space-between; align-items: baseline; gap: 8px 14px; flex-wrap: wrap; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.history-list time { color: var(--muted); }
+.history-list strong { font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+.history-more { margin-top: 12px; }
 .grade-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: clamp(10px, 1.6vw, 18px); }
 .grade-choice { min-height: clamp(120px, 16vw, 172px); display: grid; align-content: center; gap: 5px; padding: clamp(12px, 1.75vw, 22px); border: 1px solid var(--line); border-radius: 18px; background: #fff; color: var(--blue); text-align: left; }
 .grade-choice:first-child { background: #eaf2f8; border-color: #bed1de; }

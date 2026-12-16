@@ -2,6 +2,9 @@
   const {modes, goal, prepare, emptyProgress, parseProgress, streak, record, completed, makeQuestion} = HanjaQuiz;
   const rewards = {grade5: 1, jun4: 2, grade4: 4, jun3: 8, grade3: 16};
   const withdrawalUnit = 1000;
+  const withdrawalDate = new Intl.DateTimeFormat("ko-KR", {
+    dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Seoul",
+  });
   const levels = [
     {id: "grade5", label: "5급", raw: window.HANJA_DATA},
     ...Object.entries(window.HANJA_LEVEL_DATA ?? {}).map(([id, raw]) => ({id, label: raw[0].grade, raw})),
@@ -128,6 +131,8 @@
     app.querySelector("[data-balance]").textContent = won(balance);
     app.querySelector("[data-withdraw]").disabled =
       !cloud || account.phase !== "ready" || account.withdrawals?.status !== "ready" || max < withdrawalUnit;
+    app.querySelector("[data-withdrawal-history]").disabled =
+      account.phase === "initializing" || Boolean(account.uid && account.withdrawals?.status !== "ready");
     note.textContent = withdrawalMessage || (account.phase === "initializing"
       ? "계정 연결을 확인하는 중이에요."
       : !account.uid
@@ -259,6 +264,63 @@
     amount.focus();
   }
 
+  function openWithdrawalHistory() {
+    const dialog = node("dialog", "withdraw-dialog withdrawal-history");
+    dialog.setAttribute("aria-labelledby", "withdrawal-history-title");
+    const title = node("h2", "", "출금 내역");
+    title.id = "withdrawal-history-title";
+    const close = button("닫기", "quiet", () => dialog.close());
+    const toolbar = node("div", "history-toolbar");
+    toolbar.append(title, close);
+    const status = node("p", "history-status");
+    status.setAttribute("role", "status");
+    const items = node("ul", "history-list");
+    const more = button("더 보기", "quiet history-more", loadEntries);
+    more.hidden = true;
+    let cursor = null;
+
+    async function loadEntries() {
+      more.disabled = true;
+      status.textContent = "출금 내역을 불러오는 중이에요.";
+      try {
+        const {entries, nextCursor} = await cloud.getWithdrawalHistory(cursor);
+        if (!dialog.open) return;
+        for (const {amount, date} of entries) {
+          const item = node("li");
+          const time = node("time", "", withdrawalDate.format(date));
+          time.dateTime = date.toISOString();
+          item.append(time, node("strong", "", won(amount)));
+          items.append(item);
+        }
+        cursor = nextCursor;
+        status.textContent = items.childElementCount ? "" : "아직 날짜별 출금 내역이 없어요.";
+        more.textContent = "더 보기";
+        more.hidden = cursor === null;
+      } catch {
+        if (!dialog.open) return;
+        status.textContent = "출금 내역을 불러오지 못했어요.";
+        more.textContent = "다시 시도";
+        more.hidden = false;
+      } finally {
+        more.disabled = false;
+      }
+    }
+
+    dialog.append(toolbar);
+    const earlier = account.withdrawals?.earlierTotal ?? 0;
+    if (earlier) {
+      const note = node("p", "history-earlier");
+      note.append("날짜 기록을 시작하기 전 출금액 ", node("strong", "", won(earlier)));
+      dialog.append(note);
+    }
+    dialog.append(items, status, more);
+    dialog.addEventListener("close", () => dialog.remove());
+    app.append(dialog);
+    dialog.showModal();
+    if (account.uid && cloud) loadEntries();
+    else status.textContent = "Google로 로그인하면 출금 내역을 볼 수 있어요.";
+  }
+
   function showGrades(moveFocus = true) {
     level = null;
     entries = [];
@@ -273,16 +335,22 @@
     intro.append(description);
     const wallet = node("section", "grade-wallet");
     wallet.setAttribute("aria-label", "적립금");
-    const totals = node("dl", "wallet-totals");
+    const totals = node("div", "wallet-totals");
     for (const [label, key, value] of [
       ["전체 누적 적립금", "data-correct", "total"],
       ["누적 출금액", "data-withdrawn", ""],
       ["잔액", "data-balance", ""],
     ]) {
-      const item = node("div", key === "data-balance" ? "wallet-balance" : "");
-      const amount = node("dd", "", "—");
+      const item = key === "data-withdrawn"
+        ? button("", "wallet-tile wallet-history", openWithdrawalHistory)
+        : node("div", key === "data-balance" ? "wallet-tile wallet-balance" : "wallet-tile");
+      if (key === "data-withdrawn") {
+        item.dataset.withdrawalHistory = "";
+        item.setAttribute("aria-haspopup", "dialog");
+      }
+      const amount = node("strong", "wallet-amount", "—");
       amount.setAttribute(key, value);
-      item.append(node("dt", "", label), amount);
+      item.append(node("span", "wallet-label", label), amount);
       totals.append(item);
     }
     const withdraw = button("출금하기", "primary", openWithdrawal);
@@ -641,7 +709,7 @@
   showGrades(false);
   if (usesCloud) {
     updateCloudPanel();
-    import("./firebase-sync.js?v=withdrawal-1").then(({connectDashboard}) => {
+    import("./firebase-sync.js?v=withdrawal-history-1").then(({connectDashboard}) => {
       cloud = connectDashboard(levels, onAccountChange);
       updateCloudPanel();
       updateHeader();
