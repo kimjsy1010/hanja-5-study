@@ -15,7 +15,7 @@ const auth = getAuth(app);
 auth.languageCode = "ko";
 const db = getFirestore(app);
 const directions = ["character", "meaning"];
-const {emptyProgress, readCorrectCounts, goal, record} = globalThis.HanjaQuiz;
+const {readProgress, scoreAnswer, totalEarned, markId, goal} = globalThis.HanjaQuiz;
 const withdrawalUnit = 1000;
 const withdrawalPageSize = 20;
 
@@ -68,14 +68,7 @@ function connectDocuments(onChange, {withWithdrawals = false, withProfiles = fal
 
   function readDocument(snapshot, target) {
     const source = snapshot.data();
-    const progress = emptyProgress();
-    progress.correctCounts = readCorrectCounts(source?.correctCounts);
-    for (const direction of directions) {
-      for (const {id} of target.entries) {
-        const count = source?.[direction]?.[id];
-        if (Number.isInteger(count) && count >= 0 && count <= goal) progress[direction][id] = count;
-      }
-    }
+    const progress = readProgress(source, target.entries, true);
     return {progress, revision: source?.revision ?? 0};
   }
 
@@ -224,12 +217,18 @@ function connectDocuments(onChange, {withWithdrawals = false, withProfiles = fal
       if (previous !== expectedTotal) throw new Error("withdrawal-changed");
       const documents = await Promise.all(levels.map(target => transaction.get(referenceFor(owner, target, id))));
       checkAccount();
-      const earned = documents.reduce((sum, snapshot, index) => {
-        const {character, meaning} = readCorrectCounts(snapshot.data()?.correctCounts);
-        return sum + (character + meaning) * levels[index].reward;
-      }, 0);
+      const progress = documents.map((snapshot, index) => readDocument(snapshot, levels[index]).progress);
+      const earned = progress.reduce((sum, saved) => sum + totalEarned(saved), 0);
       const next = previous + amount;
       if (!Number.isSafeInteger(next) || next > earned) throw new Error("withdrawal-balance");
+      // A legacy learner can withdraw before answering a new question. Publish the
+      // proven steps atomically so getAfter() uses the same balance as the UI.
+      documents.forEach((snapshot, index) => {
+        const data = snapshot.data();
+        if (!data || data.marks || !totalEarned(progress[index])) return;
+        transaction.set(referenceFor(owner, levels[index], id),
+          {...data, marks: progress[index].marks, revision: data.revision + 1});
+      });
       transaction.set(reference, {total: next, earlierTotal});
       transaction.set(doc(db, ...path, "entries", String(next)), {
         total: next, amount, createdAt: serverTimestamp(),
@@ -302,22 +301,32 @@ function connectDocuments(onChange, {withWithdrawals = false, withProfiles = fal
       levels = targets;
       return load(auth.currentUser);
     },
-    answer(target, direction, id, correct) {
-      return update(target, progress => {
-        const count = record(progress, direction, id, correct);
+    answer(target, direction, id, correct, details = false) {
+      return update(target, (progress, entries) => {
+        const entry = entries.find(item => item.id === id);
+        if (!entry || !directions.includes(direction)) throw new Error("Invalid question.");
+        const result = scoreAnswer(progress, direction, entry, correct);
         // An attempted item stays present even when its streak returns to zero.
-        progress[direction][id] = count;
-        return {changed: true, result: count};
+        progress[direction][id] = result.count;
+        return {changed: true, result: details ? result : result.count};
       });
     },
     importGuest(target, guest) {
       if (profile !== "primary") return Promise.reject(new Error("Guest progress belongs to the first learner."));
       return update(target, (progress, entries) => {
+        const local = readProgress(guest, entries);
         let imported = 0;
         for (const direction of directions) {
-          for (const {id} of entries) {
-            if (progress[direction][id] !== undefined || !guest[direction][id]) continue;
-            progress[direction][id] = guest[direction][id];
+          for (const {id, grade} of entries) {
+            if (progress[direction][id] !== undefined) continue;
+            const steps = local.marks[grade];
+            if (!steps?.includes(markId(id, direction, 1))) continue;
+            progress[direction][id] = local[direction][id] ?? 0;
+            const marks = progress.marks[grade] ??= [];
+            for (let step = 1; step <= goal; step++) {
+              const key = markId(id, direction, step);
+              if (steps.includes(key) && !marks.includes(key)) marks.push(key);
+            }
             imported++;
           }
         }

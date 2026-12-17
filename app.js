@@ -1,6 +1,6 @@
 (() => {
-  const {modes, goal, prepare, emptyProgress, parseProgress, streak, record, completed, makeQuestion} = HanjaQuiz;
-  const rewards = {grade5: 1, jun4: 2, grade4: 4, jun3: 8, grade3: 16};
+  const {modes, goal, prepare, emptyProgress, parseProgress, readProgress, streak, completed, makeQuestion,
+    rewardPlan, scoreAnswer, earnings, totalEarned, markId} = HanjaQuiz;
   const withdrawalUnit = 1000;
   const withdrawalDate = new Intl.DateTimeFormat("ko-KR", {
     dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Seoul",
@@ -11,7 +11,6 @@
     ...Object.entries(window.HANJA_LEVEL_DATA ?? {}).map(([id, raw]) => ({id, label: raw[0].grade, raw})),
   ].map(({id, label, raw}) => ({
     id, label, entries: prepare(raw), legacy: id === "grade5",
-    reward: rewards[id] ?? 1,
     key: id === "grade5" ? "hanja-five-progress-v1" : `hanja-progress-${id}-v1`,
   }));
   const [basic, ...advanced] = progressGroups;
@@ -108,10 +107,10 @@
   function guestGradeProgress() {
     const saved = loadGuest(grade.group);
     if (!saved) return null;
-    const selected = emptyProgress();
+    const selected = readProgress(saved, grade.entries);
     for (const mode of Object.keys(modes)) {
       for (const {id} of grade.entries) {
-        if (saved[mode][id]) selected[mode][id] = saved[mode][id];
+        if (selected.marks[grade.label]?.includes(markId(id, mode, 1))) selected[mode][id] ??= 0;
       }
     }
     return selected;
@@ -122,12 +121,12 @@
     const correct = selected.id === active.answer.id;
     if (account.uid) {
       if (account.phase !== "ready") throw new Error("Study account unavailable.");
-      const count = await cloud.answer(target, active.mode, active.answer.id, correct);
-      return {correct, count};
+      const result = await cloud.answer(target, active.mode, active.answer.id, correct, true);
+      return {correct, ...result};
     }
     const update = () => {
       const local = loadGuest(target) ?? emptyProgress();
-      const count = record(local, active.mode, active.answer.id, correct);
+      const result = scoreAnswer(local, active.mode, active.answer, correct);
       memoryProgress.set(target.id, local);
       if (grade?.group === target && !account.uid) progress = local;
       if (storageAvailable) {
@@ -137,7 +136,7 @@
           storageAvailable = false;
         }
       }
-      return {correct, count};
+      return {correct, ...result};
     };
     if (navigator.locks && location.protocol !== "file:") {
       return navigator.locks.request(target.key, update);
@@ -147,8 +146,7 @@
 
   function earnedTotal(snapshots = progressGroups.map(progressFor)) {
     return snapshots.every(Boolean)
-      ? snapshots.reduce((sum, {correctCounts}, index) =>
-        sum + (correctCounts.character + correctCounts.meaning) * progressGroups[index].reward, 0)
+      ? snapshots.reduce((sum, saved) => sum + totalEarned(saved), 0)
       : null;
   }
 
@@ -199,7 +197,7 @@
     const total = earnedTotal();
     for (const number of app.querySelectorAll("[data-correct]")) {
       const field = number.dataset.correct;
-      const amount = field === "total" ? total : (current ? current.correctCounts[field] * grade.group.reward : null);
+      const amount = field === "total" ? total : (current ? earnings(current, grade.label, field) : null);
       number.textContent = won(amount);
     }
     if (view === "profiles") {
@@ -502,7 +500,7 @@
     const page = node("section", "grade-picker");
     const intro = node("div", "grade-intro");
     const heading = node("h1", "", "어떤 급수를 공부할까요?");
-    intro.append(heading);
+    intro.append(heading, node("span", "reward-goal", "전 급수 완료 시 총 50,000원"));
     const wallet = node("section", "grade-wallet");
     wallet.setAttribute("aria-label", "적립금");
     const totals = node("div", "wallet-totals");
@@ -552,7 +550,8 @@
       meter.setAttribute("aria-hidden", "true");
       const scope = `신출 한자 ${candidate.entries.length}자`;
       const reward = node("span", "grade-reward");
-      reward.append("정답 1문제당 ", node("b", "", `${candidate.group.reward}원`));
+      const {rate, bonus} = rewardPlan[candidate.label];
+      reward.append("단계당 ", node("b", "", won(rate)), " · 완료 ", node("b", "", "+" + won(bonus)));
       choice.append(title, node("span", "grade-scope", scope), status, requirement, meter, reward);
       grid.append(choice);
     }
@@ -587,9 +586,11 @@
     fragment.querySelector(".hero-copy").prepend(button("급수 선택", "grade-back", () => showGrades()));
     fragment.querySelector(".hero-label").textContent = `대한검정회 신출 한자 ${entries.length}자`;
     fragment.getElementById("hero-title").textContent = `${grade.label} 학습`;
-    fragment.querySelector(".score-note").textContent = `정답 1문제당 ${grade.group.reward}원이 적립돼요.`;
+    const {rate, bonus} = rewardPlan[grade.label];
+    fragment.querySelector(".score-note").textContent =
+      `글자마다 각 방향에서 연속 1·2·3회를 처음 달성할 때마다 ${rate}원씩 받아요. 양방향을 모두 마치면 보너스 ${bonus}원!`;
     fragment.getElementById("storage-note").replaceWith(storageNotice());
-    const rewardLabel = grade.group === basic ? "8~5급 합계" : "이 급수";
+    const rewardLabel = grade.label;
     for (const mode of Object.keys(modes)) {
       fragment.querySelector(`[data-score-label="${mode}"]`).textContent =
         `${rewardLabel} · ${modes[mode].name}`;
@@ -773,19 +774,20 @@
     answered = true;
     busy = false;
     updateHeader();
-    const {correct, count} = result;
+    const {correct, count, gain, bonus} = result;
     const cleared = correct && count === goal && completed(entries, progress).length === entries.length;
     const next = cleared ? grades[grades.indexOf(grade) + 1] : null;
     const title = node("h2", "feedback-title", correct ? (count === goal ? "이 방향에서 익혔어요!" : "정답이에요!") : "정답을 확인해 보세요");
     if (cleared) title.textContent = grade.label + " 완료!";
-    if (correct) title.append(node("span", "score-gain", `+${grade.group.reward}원`));
+    if (correct) title.append(node("span", "score-gain", gain ? "+" + won(gain) : "이미 적립한 단계예요"));
+    if (bonus) title.append(node("span", "score-gain", "완료 보너스 +" + won(bonus)));
     const status = count === goal && !correct
       ? "이 글자는 다른 기기에서 이미 익혔어요."
       : count === goal
       ? (completed([active.answer], progress).length
         ? "두 방향 모두 완료했어요. ‘내가 익힌 한자’에 추가됐어요."
         : "3회 연속 정답이에요. 이 방향의 출제에서 빠집니다.")
-      : (correct ? `이 글자에서 ${count}회 연속 정답` : "이 글자의 연속 정답 기록이 0회가 됐어요.");
+      : (correct ? `이 글자에서 ${count}회 연속 정답` : "연속 정답은 다시 0회예요. 적립금은 그대로예요.");
     feedback.className = `feedback ${correct ? "correct" : "incorrect"}`;
     const details = node("div", "feedback-details");
     details.tabIndex = 0;
@@ -931,7 +933,7 @@
   showGrades(false);
   if (usesCloud) {
     updateCloudPanel();
-    import("./firebase-sync.js?v=profiles-1").then(({connectDashboard}) => {
+    import("./firebase-sync.js?v=milestones-1").then(({connectDashboard}) => {
       cloud = connectDashboard(progressGroups, onAccountChange, {withProfiles:true});
       updateCloudPanel();
       updateHeader();

@@ -4,6 +4,18 @@
     meaning: {name: "훈음 → 한자", question: "이 훈음에 해당하는 한자는 무엇일까요?"},
   });
   const goal = 3;
+  // The first five grades share a document. Use each character's own grade.
+  const rewardPlan = {
+    "8급": {size: 30, rate: 2, bonus: 200},
+    "7급": {size: 20, rate: 3, bonus: 300},
+    "6급": {size: 20, rate: 4, bonus: 300},
+    "준5급": {size: 30, rate: 5, bonus: 400},
+    "5급": {size: 150, rate: 6, bonus: 400},
+    "준4급": {size: 150, rate: 7, bonus: 500},
+    "4급": {size: 200, rate: 8, bonus: 500},
+    "준3급": {size: 200, rate: 9, bonus: 600},
+    "3급": {size: 200, rate: 10, bonus: 600},
+  };
   const clean = meaning => meaning.replace(/\[[^\]]*\]|\([\p{Script=Han}]+\)/gu, "").trim();
   const normalize = value => value.normalize("NFKC").replace(/[\s()[\]·]/gu, "");
 
@@ -34,7 +46,7 @@
   }
 
   function emptyProgress() {
-    return {character: {}, meaning: {}, correctCounts: {character: 0, meaning: 0}};
+    return {character: {}, meaning: {}, correctCounts: {character: 0, meaning: 0}, marks: {}};
   }
 
   function readCorrectCounts(value) {
@@ -42,19 +54,49 @@
     return {character: safe(value?.character), meaning: safe(value?.meaning)};
   }
 
-  function parseProgress(value, entries) {
-    const saved = JSON.parse(value ?? "null");
+  // Six unique milestones per ID. The last digit is 1–3 (character) or 4–6 (meaning).
+  function markId(id, mode, step) {
+    return id * 10 + (mode === "meaning" ? goal : 0) + step;
+  }
+
+  function readProgress(saved, entries, keepAttempts = false) {
     const result = emptyProgress();
     result.correctCounts = readCorrectCounts(saved?.correctCounts);
-    for (const mode of Object.keys(modes)) {
-      for (const {id} of entries) {
+    const paid = new Map();
+    for (const {id, grade} of entries) {
+      if (!paid.has(grade)) {
+        const list = saved?.marks?.[grade];
+        paid.set(grade, new Set(Array.isArray(list) ? list : []));
+      }
+      for (const mode of Object.keys(modes)) {
         const count = saved?.[mode]?.[id];
-        if (Number.isInteger(count) && count > 0 && count <= goal) {
+        if (Number.isInteger(count) && count >= (keepAttempts ? 0 : 1) && count <= goal) {
           result[mode][id] = count;
+        }
+        // A saved streak proves every preceding step, even on pre-reward documents.
+        for (let step = 1; step <= goal; step++) {
+          const key = markId(id, mode, step);
+          if (step > streak(result, mode, id) && !paid.get(grade).has(key)) break;
+          (result.marks[grade] ??= []).push(key);
         }
       }
     }
     return result;
+  }
+
+  function parseProgress(value, entries) {
+    return readProgress(JSON.parse(value ?? "null"), entries);
+  }
+
+  function earnings(progress, label, mode) {
+    const {rate, size, bonus} = rewardPlan[label];
+    const marks = progress.marks[label] ?? [];
+    if (mode) return rate * marks.filter(key => (key % 10 > goal) === (mode === "meaning")).length;
+    return marks.length * rate + (marks.length === size * goal * 2 ? bonus : 0);
+  }
+
+  function totalEarned(progress) {
+    return Object.keys(progress.marks).reduce((sum, label) => sum + earnings(progress, label), 0);
   }
 
   function streak(progress, mode, id) {
@@ -68,6 +110,16 @@
     if (after) progress[mode][id] = after;
     else delete progress[mode][id];
     return after;
+  }
+
+  function scoreAnswer(progress, mode, {id, grade}, correct) {
+    const count = record(progress, mode, id, correct);
+    const key = markId(id, mode, count);
+    const marks = progress.marks[grade] ??= [];
+    if (!correct || marks.includes(key)) return {count, gain: 0, bonus: 0};
+    marks.push(key);
+    const {rate, size, bonus} = rewardPlan[grade];
+    return {count, gain: rate, bonus: marks.length === size * goal * 2 ? bonus : 0};
   }
 
   function completed(entries, progress, mode) {
@@ -106,5 +158,6 @@
     return {mode, answer, choices: shuffle(choices, random)};
   }
 
-  globalThis.HanjaQuiz = {modes, goal, prepare, emptyProgress, readCorrectCounts, parseProgress, streak, record, completed, makeQuestion};
+  globalThis.HanjaQuiz = {modes, goal, prepare, emptyProgress, readCorrectCounts, readProgress, parseProgress,
+    streak, record, completed, makeQuestion, rewardPlan, scoreAnswer, earnings, totalEarned, markId};
 })();

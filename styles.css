@@ -144,7 +144,9 @@ button:disabled { cursor: default; }
 .profile-error:empty { display: none; }
 .grade-picker { display: grid; gap: clamp(12px, 2vh, 20px); }
 .grade-intro { padding: clamp(14px, 2.4vh, 26px) clamp(18px, 3vw, 34px); color: #fff; background: linear-gradient(120deg, #142a3a, #245269); border-radius: 18px; }
+.grade-intro { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; }
 .grade-intro h1 { font-size: clamp(1.65rem, 3.5vw, 2.7rem); letter-spacing: -.045em; line-height: 1.2; }
+.reward-goal { font-size: clamp(.95rem, 1.8vw, 1.25rem); font-weight: 700; font-variant-numeric: tabular-nums; }
 .grade-wallet { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 10px 18px; padding: clamp(12px, 2vw, 20px); border: 1px solid var(--line); border-radius: 18px; background: white; }
 .wallet-totals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 12px; margin: 0; }
 .wallet-tile { display: grid; align-content: center; padding: 8px clamp(6px, 1.2vw, 14px); }
