@@ -18,6 +18,8 @@
   const app = document.getElementById("app");
   const home = document.getElementById("home-template");
   const libraryButton = document.getElementById("open-library");
+  const profileSwitch = document.getElementById("profile-switch");
+  const currentLearner = document.getElementById("current-learner");
   const mastery = document.getElementById("header-mastery");
   const cloudPanel = document.getElementById("cloud-panel");
   const cloudStatus = document.getElementById("cloud-status");
@@ -145,6 +147,12 @@
   }
 
   function updateHeader() {
+    profileSwitch.hidden = !account.profile;
+    profileSwitch.disabled = account.phase !== "ready" || cloudBusy || (view === "quiz" && busy);
+    currentLearner.textContent = account.names?.[account.profile] ?? "";
+    profileSwitch.dataset.profile = account.profile ?? "";
+    document.getElementById("brand").setAttribute("aria-label",
+      view === "profiles" ? "한자 마스터 프로필 선택" : "한자 마스터 급수 선택");
     libraryButton.hidden = !level;
     libraryButton.disabled = !canStudy();
     const current = progressFor(level);
@@ -156,7 +164,9 @@
       const amount = field === "total" ? total : (current ? current.correctCounts[field] * level.reward : null);
       number.textContent = won(amount);
     }
-    if (view === "grades") {
+    if (view === "profiles") {
+      updateProfileCards();
+    } else if (view === "grades") {
       updateWallet(total);
       for (const [index, candidate] of levels.entries()) {
         const card = app.querySelector(`[data-grade="${candidate.id}"]`);
@@ -186,10 +196,122 @@
     element.focus();
   }
 
+  function editNames() {
+    const original = account.names;
+    const dialog = node("dialog", "withdraw-dialog profile-editor");
+    dialog.setAttribute("aria-labelledby", "names-title");
+    const form = node("form", "withdraw-form");
+    const title = node("h2", "", "프로필 이름 변경");
+    title.id = "names-title";
+    form.append(title, node("p", "", "이름을 바꿔도 각 프로필의 기록은 그대로예요."));
+    const fields = {};
+    for (const {id} of account.profiles) {
+      const input = node("input");
+      input.id = "name-" + id;
+      input.maxLength = 12;
+      input.required = true;
+      input.autocomplete = "off";
+      input.value = original[id];
+      fields[id] = input;
+      const label = node("label", "", id === "primary" ? "첫 번째 프로필 · 기존 기록" : "두 번째 프로필");
+      label.htmlFor = input.id;
+      form.append(label, input);
+    }
+    const message = node("p", "profile-error");
+    message.setAttribute("role", "alert");
+    const controls = node("div", "withdraw-controls");
+    const cancel = button("취소", "quiet", () => dialog.close());
+    const save = node("button", "primary", "저장");
+    save.type = "submit";
+    controls.append(cancel, save);
+    form.append(message, controls);
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      if (save.disabled) return;
+      const names = {primary: fields.primary.value.trim(), second: fields.second.value.trim()};
+      if (!names.primary || !names.second || names.primary === names.second) {
+        message.textContent = "서로 다른 이름을 입력해 주세요.";
+        return;
+      }
+      save.disabled = cancel.disabled = true;
+      save.textContent = "저장 중…";
+      try {
+        await cloud.renameProfiles(names, original);
+        dialog.close();
+      } catch (error) {
+        message.textContent = error.message === "names-changed"
+          ? "다른 기기에서 이름이 변경됐어요. 창을 닫고 다시 열어 주세요."
+          : "이름을 저장하지 못했어요. 연결을 확인해 주세요.";
+        save.disabled = cancel.disabled = false;
+        save.textContent = "저장";
+      }
+    });
+    dialog.addEventListener("cancel", event => { if (save.disabled) event.preventDefault(); });
+    dialog.addEventListener("close", () => dialog.remove());
+    dialog.append(form);
+    app.append(dialog);
+    dialog.showModal();
+    fields.primary.select();
+  }
+
+  function updateProfileCards() {
+    const ready = account.phase === "ready" && Boolean(account.profiles);
+    const message = app.querySelector(".profile-loading");
+    message.hidden = ready;
+    message.textContent = account.phase === "error" ? "프로필을 불러오지 못했어요. 다시 연결해 주세요." : "프로필을 불러오는 중…";
+    app.querySelector(".profile-grid").hidden = !ready;
+    app.querySelector(".edit-names").hidden = !ready;
+    if (!ready) return;
+    for (const {id, progressByLevel} of account.profiles) {
+      const card = app.querySelector('[data-learner="' + id + '"]');
+      const saved = levels.map(target => progressByLevel[target.id]);
+      const known = levels.reduce((count, target, index) =>
+        count + completed(target.entries, saved[index]).length, 0);
+      card.querySelector(".profile-name").textContent = account.names[id];
+      card.querySelector(".profile-known").textContent = known.toLocaleString("ko-KR") + "자";
+      card.querySelector(".profile-earned").textContent = won(earnedTotal(saved));
+    }
+  }
+
+  function showProfiles() {
+    level = null;
+    entries = [];
+    question = null;
+    progress = emptyProgress();
+    const page = node("section", "profile-picker");
+    const heading = node("h1", "", "누가 공부할까요?");
+    const tools = node("div", "profile-tools");
+    tools.append(heading, button("이름 변경", "quiet edit-names", editNames));
+    const loading = node("p", "profile-loading");
+    loading.setAttribute("role", "status");
+    const cards = node("div", "profile-grid");
+    for (const id of ["primary", "second"]) {
+      const card = button("", "profile-card", () => cloud.selectProfile(id));
+      card.dataset.learner = id;
+      const banner = node("span", "profile-banner");
+      const sky = node("span", "profile-sky");
+      sky.setAttribute("aria-hidden", "true");
+      banner.append(node("strong", "profile-name"), sky);
+      const stats = node("span", "profile-stats");
+      for (const [label, className] of [["익힌 한자", "profile-known"], ["누적 적립금", "profile-earned"]]) {
+        const row = node("span");
+        row.append(label, node("strong", className));
+        stats.append(row);
+      }
+      card.append(banner, stats, node("span", "profile-start", "공부 시작"));
+      cards.append(card);
+    }
+    page.append(tools, loading, cards);
+    setView("profiles", page);
+    updateCloudPanel();
+    focus(heading);
+  }
+
   function openWithdrawal() {
     const {withdrawn, max} = withdrawalSummary(earnedTotal());
     if (account.phase !== "ready" || !cloud || account.withdrawals?.status !== "ready" || max < withdrawalUnit) return;
     const owner = account.uid;
+    const learner = account.profile;
     const dialog = node("dialog", "withdraw-dialog");
     dialog.setAttribute("aria-labelledby", "withdraw-title");
     const form = node("form", "withdraw-form");
@@ -251,7 +373,7 @@
           : "출금 결과를 확인하지 못했어요. 잔액을 확인한 뒤 다시 시도해 주세요.";
       }
       dialog.close();
-      if (account.uid === owner) {
+      if (account.uid === owner && account.profile === learner) {
         withdrawalMessage = message;
         updateHeader();
       }
@@ -322,6 +444,10 @@
   }
 
   function showGrades(moveFocus = true) {
+    if (account.uid && account.profile === null) {
+      showProfiles();
+      return;
+    }
     level = null;
     entries = [];
     question = null;
@@ -396,7 +522,7 @@
   }
 
   function canStudy() {
-    return !["initializing", "loading", "error"].includes(account.phase);
+    return !["initializing", "loading", "error"].includes(account.phase) && account.profile !== null;
   }
 
   function showHome(moveFocus = true) {
@@ -559,12 +685,14 @@
   async function reveal(active, selected, feedback, update) {
     if (busy || answered || view !== "quiz") return;
     busy = true;
+    profileSwitch.disabled = true;
     let result;
     try {
       result = await storeAnswer(active, selected);
     } catch {
       if (view !== "quiz" || question !== active) return;
       busy = false;
+      updateHeader();
       const notice = node("p", "storage-note", account.uid
         ? "계정에 답을 저장하지 못했습니다. 인터넷 연결을 확인하고 보기를 다시 눌러 주세요."
         : "답을 기록하지 못했습니다. 보기를 다시 눌러 주세요.");
@@ -573,10 +701,13 @@
       feedback.hidden = false;
       return;
     }
-    updateHeader();
-    if (view !== "quiz" || question !== active) return;
+    if (view !== "quiz" || question !== active) {
+      updateHeader();
+      return;
+    }
     answered = true;
     busy = false;
+    updateHeader();
     const {correct, count} = result;
     const title = node("h2", "feedback-title", correct ? (count === goal ? "이 방향에서 익혔어요!" : "정답이에요!") : "정답을 확인해 보세요");
     if (correct) title.append(node("span", "score-gain", `+${level.reward}원`));
@@ -614,6 +745,7 @@
   }
 
   document.getElementById("brand").addEventListener("click", () => showGrades());
+  profileSwitch.addEventListener("click", () => cloud.selectProfile(null));
   libraryButton.addEventListener("click", showLibrary);
   window.addEventListener("keydown", event => {
     if (view !== "quiz" || answered || busy || event.repeat || event.altKey || event.ctrlKey ||
@@ -638,7 +770,7 @@
       initializing: "계정 연결을 확인하는 중…",
       guest: "다른 기기에서도 이어서 공부하려면 로그인하세요.",
       loading: "Google 계정의 학습 진도를 불러오는 중…",
-      ready: "Google 계정으로 급수별 학습 진도를 저장합니다.",
+      ready: account.profile === null ? "Google 계정에 연결됐어요." : "Google 계정에 학습 기록을 저장해요.",
       error: "계정의 학습 진도를 불러오지 못했습니다.",
       unavailable: "계정 연결을 시작하지 못했습니다. 새로고침 후 다시 시도해 주세요.",
     };
@@ -647,17 +779,21 @@
     cloudAction.disabled = !cloud || phase === "initializing" || cloudBusy;
     cloudRetry.hidden = phase !== "error";
     cloudRetry.disabled = cloudBusy;
-    const local = level && phase === "ready" && loadGuest();
+    const local = level && phase === "ready" && account.profile === "primary" && loadGuest();
     cloudImport.hidden = !local || !Object.keys(modes).some(mode =>
       Object.keys(local[mode]).some(id => progress[mode][id] === undefined));
     cloudImport.disabled = cloudBusy;
   }
 
   function onAccountChange(next) {
-    const switched = account.uid !== next.uid;
+    const switched = account.uid !== next.uid || account.profile !== next.profile;
     if (switched) {
       withdrawalMessage = "";
       app.querySelector("dialog[open]")?.close();
+      cloudMessage.hidden = true;
+      question = null;
+      busy = false;
+      answered = false;
     }
     const previousPhase = account.phase;
     const previousProgress = progressFor(level);
@@ -665,8 +801,17 @@
     if (!next.uid) levels.forEach(refreshGuest);
     progress = progressFor(level) ?? emptyProgress();
     updateCloudPanel();
+    if (next.uid && next.profile === null) {
+      if (view !== "profiles" || switched) showProfiles();
+      else updateHeader();
+      return;
+    }
+    if (switched || view === "profiles") {
+      showGrades();
+      return;
+    }
     const activeChanged = previousProgress !== progressFor(level);
-    if (level && (switched || (view === "home" && (activeChanged || previousPhase !== next.phase)))) showHome(false);
+    if (level && view === "home" && (activeChanged || previousPhase !== next.phase)) showHome(false);
     else if (view === "library" && activeChanged) showLibrary();
     else updateHeader();
   }
@@ -676,6 +821,7 @@
     cloudBusy = true;
     cloudMessage.hidden = true;
     updateCloudPanel();
+    updateHeader();
     try {
       const message = await action();
       if (message) {
@@ -690,6 +836,7 @@
     } finally {
       cloudBusy = false;
       updateCloudPanel();
+      updateHeader();
     }
   }
 
@@ -709,8 +856,8 @@
   showGrades(false);
   if (usesCloud) {
     updateCloudPanel();
-    import("./firebase-sync.js?v=withdrawal-history-1").then(({connectDashboard}) => {
-      cloud = connectDashboard(levels, onAccountChange);
+    import("./firebase-sync.js?v=profiles-1").then(({connectDashboard}) => {
+      cloud = connectDashboard(levels, onAccountChange, {withProfiles:true});
       updateCloudPanel();
       updateHeader();
     }).catch(() => onAccountChange({phase: "unavailable", uid: null}));

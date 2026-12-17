@@ -19,7 +19,12 @@ const {emptyProgress, readCorrectCounts, goal, record} = globalThis.HanjaQuiz;
 const withdrawalUnit = 1000;
 const withdrawalPageSize = 20;
 
-function connectDocuments(onChange, withWithdrawals = false) {
+const defaultNames = {primary: "첫째", second: "둘째"};
+
+function connectDocuments(onChange, {withWithdrawals = false, withProfiles = false} = {}) {
+  const profiles = withProfiles ? Object.keys(defaultNames) : ["primary"];
+  let profile = withProfiles ? null : "primary";
+  let names = defaultNames;
   let levels = [];
   let authReady = false;
   let uid = null;
@@ -27,16 +32,27 @@ function connectDocuments(onChange, withWithdrawals = false) {
   const savedLevels = new Map();
   let watches = [];
   let generation = 0;
-  let withdrawals;
+  const wallets = new Map();
 
-  function referenceFor(owner, target) {
-    return target.legacy
-      ? doc(db, "studyProgress", owner)
-      : doc(db, "studyProgress", owner, "levels", target.id);
+  function profileRoot(id) {
+    if (id === "primary") return "studyProgress";
+    if (id === "second") return "studyProgressSecond";
+    throw new Error("Choose a learner first.");
   }
 
-  function withdrawalPath(owner) {
-    return ["studyProgress", owner, "rewards", "withdrawals"];
+  function referenceFor(owner, target, id) {
+    const root = profileRoot(id);
+    return target.legacy
+      ? doc(db, root, owner)
+      : doc(db, root, owner, "levels", target.id);
+  }
+
+  function withdrawalPath(owner, id) {
+    return [profileRoot(id), owner, "rewards", "withdrawals"];
+  }
+
+  function namesRef(owner) {
+    return doc(db, "studyProgress", owner, "settings", "profiles");
   }
 
   function readWithdrawals(snapshot) {
@@ -63,19 +79,49 @@ function connectDocuments(onChange, withWithdrawals = false) {
     return {progress, revision: source?.revision ?? 0};
   }
 
-  function publish(nextPhase) {
-    phase = nextPhase;
-    const progressByLevel = Object.fromEntries(
-      [...savedLevels].map(([id, {progress}]) => [id, progress])
-    );
-    const state = {phase, uid, progressByLevel};
-    onChange(withWithdrawals ? {...state, withdrawals} : state);
+  function progressFor(id) {
+    const saved = savedLevels.get(id);
+    if (!saved) return {};
+    return Object.fromEntries([...saved].map(([key, entry]) => [key, entry.progress]));
   }
 
-  function accept(target, saved, current) {
-    if (current !== generation || saved.revision <= (savedLevels.get(target.id)?.revision ?? -1)) return;
-    savedLevels.set(target.id, saved);
-    if (phase === "ready") publish("ready");
+  function publish(nextPhase) {
+    phase = nextPhase;
+    const state = {phase, uid, progressByLevel: progressFor(profile)};
+    if (withWithdrawals) state.withdrawals = wallets.get(profile);
+    if (withProfiles && uid) {
+      state.profile = profile;
+      state.names = names;
+      if (!profile && phase === "ready") {
+        state.profiles = profiles.map(id => ({id, progressByLevel: progressFor(id)}));
+      }
+    }
+    onChange(state);
+  }
+
+  function accept(id, target, saved, current) {
+    const byLevel = savedLevels.get(id);
+    if (current !== generation || saved.revision <= (byLevel.get(target.id)?.revision ?? -1)) return;
+    byLevel.set(target.id, saved);
+    if (phase === "ready" && (!profile || profile === id)) publish("ready");
+  }
+
+  function watchWallet(owner, id, current) {
+    const setWallet = next => {
+      const previous = wallets.get(id);
+      if (current !== generation || (previous?.status === next.status && previous.total === next.total)) return;
+      if (next.status === "ready" && next.total < previous?.total) return;
+      wallets.set(id, next);
+      if (profile === id) publish(phase);
+    };
+    return onSnapshot(doc(db, ...withdrawalPath(owner, id)), {includeMetadataChanges: true}, snapshot => {
+      if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
+      try {
+        setWallet({status: "ready", ...readWithdrawals(snapshot)});
+      } catch {
+        setWallet({status: "error"});
+      }
+    }, () => setWallet({status: "error"}));
   }
 
   async function load(user) {
@@ -83,8 +129,11 @@ function connectDocuments(onChange, withWithdrawals = false) {
     for (const unwatch of watches) unwatch();
     watches = [];
     savedLevels.clear();
+    wallets.clear();
+    for (const id of profiles) savedLevels.set(id, new Map());
     uid = user?.uid ?? null;
-    withdrawals = undefined;
+    profile = withProfiles ? null : "primary";
+    names = defaultNames;
     if (!authReady) return;
     if (!uid) {
       publish("guest");
@@ -97,35 +146,33 @@ function connectDocuments(onChange, withWithdrawals = false) {
     publish("loading");
     const owner = uid;
     try {
-      const documents = await Promise.all(levels.map(async target => {
-        const reference = referenceFor(owner, target);
+      const reads = profiles.flatMap(id => levels.map(async target => {
+        const reference = referenceFor(owner, target, id);
         const saved = readDocument(await getDocFromServer(reference), target);
-        return {target, reference, saved};
+        return {id, target, reference, saved};
       }));
+      const [documents, nameSnapshot] = await Promise.all([
+        Promise.all(reads), withProfiles ? getDocFromServer(namesRef(owner)) : null,
+      ]);
       if (current !== generation) return;
-      for (const {target, saved} of documents) accept(target, saved, current);
-      watches = documents.map(({target, reference}) => onSnapshot(reference, snapshot => {
+      names = nameSnapshot?.data() ?? defaultNames;
+      for (const {id, target, saved} of documents) accept(id, target, saved, current);
+      watches = documents.map(({id, target, reference}) => onSnapshot(reference, snapshot => {
         if (!snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites) {
-          accept(target, readDocument(snapshot, target), current);
+          accept(id, target, readDocument(snapshot, target), current);
         }
       }, () => {
         if (current === generation) publish("error");
       }));
       if (withWithdrawals) {
-        const setWithdrawals = next => {
-          if (current !== generation || (withdrawals?.status === next.status && withdrawals.total === next.total)) return;
-          if (next.status === "ready" && next.total < withdrawals?.total) return;
-          withdrawals = next;
+        for (const id of profiles) watches.push(watchWallet(owner, id, current));
+      }
+      if (withProfiles) {
+        watches.push(onSnapshot(namesRef(owner), {includeMetadataChanges:true}, snapshot => {
+          if (current !== generation || snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
+          names = snapshot.data() ?? defaultNames;
           publish(phase);
-        };
-        watches.push(onSnapshot(doc(db, ...withdrawalPath(owner)), {includeMetadataChanges: true}, snapshot => {
-          if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
-          try {
-            setWithdrawals({status: "ready", ...readWithdrawals(snapshot)});
-          } catch {
-            setWithdrawals({status: "error"});
-          }
-        }, () => setWithdrawals({status: "error"})));
+        }, () => { if (current === generation) publish("error"); }));
       }
       publish("ready");
     } catch {
@@ -136,10 +183,11 @@ function connectDocuments(onChange, withWithdrawals = false) {
   async function update(target, change) {
     const current = generation;
     const owner = uid;
-    if (phase !== "ready" || !levels.includes(target) || !owner || auth.currentUser?.uid !== owner) {
+    const id = profile;
+    if (phase !== "ready" || !id || !levels.includes(target) || !owner || auth.currentUser?.uid !== owner) {
       throw new Error("No active study account.");
     }
-    const reference = referenceFor(owner, target);
+    const reference = referenceFor(owner, target, id);
     const saved = await runTransaction(db, async transaction => {
       if (generation !== current || auth.currentUser?.uid !== owner) throw new Error("Study account changed.");
       const {progress, revision: previous} = readDocument(await transaction.get(reference), target);
@@ -150,15 +198,17 @@ function connectDocuments(onChange, withWithdrawals = false) {
       return {progress, revision: next, result};
     });
     if (auth.currentUser?.uid !== owner) throw new Error("Study account changed.");
-    accept(target, saved, current);
+    accept(id, target, saved, current);
     return saved.result;
   }
 
   async function withdraw(amount, expectedTotal) {
     const owner = uid;
+    const id = profile;
     const current = generation;
     const checkAccount = () => {
-      if (!withWithdrawals || phase !== "ready" || !owner || generation !== current || auth.currentUser?.uid !== owner) {
+      if (!withWithdrawals || phase !== "ready" || !owner || !id || profile !== id ||
+          generation !== current || auth.currentUser?.uid !== owner) {
         throw new Error("No active study account.");
       }
     };
@@ -166,13 +216,13 @@ function connectDocuments(onChange, withWithdrawals = false) {
     if (!Number.isSafeInteger(amount) || amount < withdrawalUnit || amount % withdrawalUnit !== 0) {
       throw new Error("Invalid withdrawal amount.");
     }
-    const path = withdrawalPath(owner);
+    const path = withdrawalPath(owner, id);
     const reference = doc(db, ...path);
     const saved = await runTransaction(db, async transaction => {
       checkAccount();
       const {total: previous, earlierTotal} = readWithdrawals(await transaction.get(reference));
       if (previous !== expectedTotal) throw new Error("withdrawal-changed");
-      const documents = await Promise.all(levels.map(target => transaction.get(referenceFor(owner, target))));
+      const documents = await Promise.all(levels.map(target => transaction.get(referenceFor(owner, target, id))));
       checkAccount();
       const earned = documents.reduce((sum, snapshot, index) => {
         const {character, meaning} = readCorrectCounts(snapshot.data()?.correctCounts);
@@ -187,8 +237,9 @@ function connectDocuments(onChange, withWithdrawals = false) {
       return {total: next, earlierTotal};
     });
     checkAccount();
+    const withdrawals = wallets.get(id);
     if (withdrawals?.status !== "ready" || withdrawals.total < saved.total) {
-      withdrawals = {status: "ready", ...saved};
+      wallets.set(id, {status: "ready", ...saved});
       publish(phase);
     }
     return saved.total;
@@ -196,15 +247,16 @@ function connectDocuments(onChange, withWithdrawals = false) {
 
   async function getWithdrawalHistory(before = null) {
     const owner = uid;
+    const id = profile;
     const current = generation;
-    if (!withWithdrawals || phase !== "ready" || !owner || auth.currentUser?.uid !== owner) {
+    if (!withWithdrawals || phase !== "ready" || !owner || !id || auth.currentUser?.uid !== owner) {
       throw new Error("No active study account.");
     }
     const constraints = [orderBy("total", "desc"), limit(withdrawalPageSize + 1)];
     if (before !== null) constraints.push(startAfter(before));
-    const entries = collection(db, ...withdrawalPath(owner), "entries");
+    const entries = collection(db, ...withdrawalPath(owner, id), "entries");
     const {docs} = await getDocsFromServer(query(entries, ...constraints));
-    if (current !== generation || auth.currentUser?.uid !== owner) throw new Error("Study account changed.");
+    if (current !== generation || profile !== id || auth.currentUser?.uid !== owner) throw new Error("Study account changed.");
     const shown = docs.slice(0, withdrawalPageSize).map(snapshot => snapshot.data());
     return {
       entries: shown.map(({amount, createdAt}) => ({amount, date: createdAt.toDate()})),
@@ -224,6 +276,26 @@ function connectDocuments(onChange, withWithdrawals = false) {
     },
     logout() { return signOut(auth); },
     retry() { return load(auth.currentUser); },
+    selectProfile(id) {
+      if (!withProfiles || !uid || phase !== "ready" || auth.currentUser?.uid !== uid ||
+          (id !== null && !profiles.includes(id))) throw new Error("Choose an available profile.");
+      profile = id;
+      publish(phase);
+    },
+    async renameProfiles(next, original) {
+      const owner = uid;
+      const current = generation;
+      if (!withProfiles || !owner || phase !== "ready" || profile || auth.currentUser?.uid !== owner) {
+        throw new Error("No active family.");
+      }
+      const reference = namesRef(owner);
+      await runTransaction(db, async transaction => {
+        const previous = (await transaction.get(reference)).data() ?? defaultNames;
+        if (current !== generation || auth.currentUser?.uid !== owner) throw new Error("Study account changed.");
+        if (profiles.some(id => previous[id] !== original[id])) throw new Error("names-changed");
+        transaction.set(reference, next);
+      });
+    },
     withdraw,
     getWithdrawalHistory,
     selectLevels(targets) {
@@ -239,6 +311,7 @@ function connectDocuments(onChange, withWithdrawals = false) {
       });
     },
     importGuest(target, guest) {
+      if (profile !== "primary") return Promise.reject(new Error("Guest progress belongs to the first learner."));
       return update(target, (progress, entries) => {
         let imported = 0;
         for (const direction of directions) {
@@ -254,8 +327,8 @@ function connectDocuments(onChange, withWithdrawals = false) {
   };
 }
 
-export function connectDashboard(levels, onChange) {
-  const connection = connectDocuments(onChange, true);
+export function connectDashboard(levels, onChange, {withProfiles = false} = {}) {
+  const connection = connectDocuments(onChange, {withWithdrawals: true, withProfiles});
   connection.selectLevels(levels);
   return connection;
 }
