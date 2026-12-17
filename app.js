@@ -5,7 +5,8 @@
   const withdrawalDate = new Intl.DateTimeFormat("ko-KR", {
     dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Seoul",
   });
-  const levels = [
+  // Existing progress and reward totals are stored once for the first 250 characters.
+  const progressGroups = [
     {id: "grade5", label: "5급", raw: window.HANJA_DATA},
     ...Object.entries(window.HANJA_LEVEL_DATA ?? {}).map(([id, raw]) => ({id, label: raw[0].grade, raw})),
   ].map(({id, label, raw}) => ({
@@ -13,7 +14,17 @@
     reward: rewards[id] ?? 1,
     key: id === "grade5" ? "hanja-five-progress-v1" : `hanja-progress-${id}-v1`,
   }));
-  let level = null;
+  const [basic, ...advanced] = progressGroups;
+  const basicGrades = [
+    ["grade8", "8급"], ["grade7", "7급"], ["grade6", "6급"], ["jun5", "준5급"], ["grade5", "5급"],
+  ].map(([id, label]) => ({
+    id, label, group: basic, entries: basic.entries.filter(entry => entry.grade === label),
+  }));
+  const grades = [
+    ...basicGrades,
+    ...advanced.map(group => ({id: group.id, label: group.label, group, entries: group.entries})),
+  ];
+  let grade = null;
   let entries = [];
   const app = document.getElementById("app");
   const home = document.getElementById("home-template");
@@ -55,7 +66,7 @@
     return element;
   }
 
-  function loadGuest(target = level) {
+  function loadGuest(target) {
     if (!target) return null;
     if (!storageAvailable) return memoryProgress.get(target.id) ?? null;
     try {
@@ -67,8 +78,8 @@
   }
 
   function refreshProgress() {
-    if (!account.uid && level) refreshGuest(level);
-    progress = progressFor(level) ?? emptyProgress();
+    if (!account.uid && grade) refreshGuest(grade.group);
+    progress = progressFor(grade?.group) ?? emptyProgress();
   }
 
   function refreshGuest(target) {
@@ -80,8 +91,20 @@
     return account.uid ? account.progressByLevel?.[target.id] : memoryProgress.get(target.id);
   }
 
+  function guestGradeProgress() {
+    const saved = loadGuest(grade.group);
+    if (!saved) return null;
+    const selected = emptyProgress();
+    for (const mode of Object.keys(modes)) {
+      for (const {id} of grade.entries) {
+        if (saved[mode][id]) selected[mode][id] = saved[mode][id];
+      }
+    }
+    return selected;
+  }
+
   async function storeAnswer(active, selected) {
-    const target = level;
+    const target = grade.group;
     const correct = selected.id === active.answer.id;
     if (account.uid) {
       if (account.phase !== "ready") throw new Error("Study account unavailable.");
@@ -92,7 +115,7 @@
       const local = loadGuest(target) ?? emptyProgress();
       const count = record(local, active.mode, active.answer.id, correct);
       memoryProgress.set(target.id, local);
-      if (level === target && !account.uid) progress = local;
+      if (grade?.group === target && !account.uid) progress = local;
       if (storageAvailable) {
         try {
           localStorage.setItem(target.key, JSON.stringify(local));
@@ -108,10 +131,10 @@
     return update();
   }
 
-  function earnedTotal(snapshots = levels.map(progressFor)) {
+  function earnedTotal(snapshots = progressGroups.map(progressFor)) {
     return snapshots.every(Boolean)
       ? snapshots.reduce((sum, {correctCounts}, index) =>
-        sum + (correctCounts.character + correctCounts.meaning) * levels[index].reward, 0)
+        sum + (correctCounts.character + correctCounts.meaning) * progressGroups[index].reward, 0)
       : null;
   }
 
@@ -155,25 +178,31 @@
     if (currentLearner.textContent !== name) currentLearner.textContent = name;
     document.getElementById("brand").setAttribute("aria-label",
       view === "profiles" ? "한자 마스터 프로필 선택" : "한자 마스터 급수 선택");
-    libraryButton.hidden = !level;
+    libraryButton.hidden = !grade;
     libraryButton.disabled = !canStudy();
-    const current = progressFor(level);
+    const current = progressFor(grade?.group);
     mastery.textContent = current ? completed(entries, current).length : "—";
-    const snapshots = levels.map(candidate => progressFor(candidate));
-    const total = earnedTotal(snapshots);
+    const total = earnedTotal();
     for (const number of app.querySelectorAll("[data-correct]")) {
       const field = number.dataset.correct;
-      const amount = field === "total" ? total : (current ? current.correctCounts[field] * level.reward : null);
+      const amount = field === "total" ? total : (current ? current.correctCounts[field] * grade.group.reward : null);
       number.textContent = won(amount);
     }
     if (view === "profiles") {
       updateProfileCards();
     } else if (view === "grades") {
       updateWallet(total);
-      for (const [index, candidate] of levels.entries()) {
+      let nextFound = false;
+      for (const candidate of grades) {
         const card = app.querySelector(`[data-grade="${candidate.id}"]`);
-        const saved = snapshots[index];
+        const saved = progressFor(candidate.group);
         const known = saved ? completed(candidate.entries, saved).length : null;
+        const done = known === candidate.entries.length;
+        const next = known !== null && !done && !nextFound;
+        if (next) nextFound = true;
+        card.classList.toggle("grade-next", next);
+        card.classList.toggle("grade-done", done);
+        card.querySelector(".grade-complete").hidden = !done;
         card.querySelector("[data-grade-mastery]").textContent = known ?? "—";
         card.querySelector("progress").value = known ?? 0;
       }
@@ -266,8 +295,8 @@
     if (!ready) return;
     for (const {id, progressByLevel} of account.profiles) {
       const card = app.querySelector('[data-learner="' + id + '"]');
-      const saved = levels.map(target => progressByLevel[target.id]);
-      const known = levels.reduce((count, target, index) =>
+      const saved = progressGroups.map(target => progressByLevel[target.id]);
+      const known = progressGroups.reduce((count, target, index) =>
         count + completed(target.entries, saved[index]).length, 0);
       card.querySelector(".profile-name").textContent = account.names[id];
       card.querySelector(".profile-known").textContent = known.toLocaleString("ko-KR") + "자";
@@ -276,7 +305,7 @@
   }
 
   function showProfiles() {
-    level = null;
+    grade = null;
     entries = [];
     question = null;
     progress = emptyProgress();
@@ -450,17 +479,15 @@
       showProfiles();
       return;
     }
-    level = null;
+    grade = null;
     entries = [];
     question = null;
     progress = emptyProgress();
-    if (!account.uid) levels.forEach(refreshGuest);
+    if (!account.uid) progressGroups.forEach(refreshGuest);
     const page = node("section", "grade-picker");
     const intro = node("div", "grade-intro");
     const heading = node("h1", "", "어떤 급수를 공부할까요?");
-    const description = node("div");
-    description.append(heading, node("p", "", "대한검정회 선정한자를 급수별로 익혀요."));
-    intro.append(description);
+    intro.append(heading);
     const wallet = node("section", "grade-wallet");
     wallet.setAttribute("aria-label", "적립금");
     const totals = node("div", "wallet-totals");
@@ -488,9 +515,13 @@
     note.setAttribute("role", "status");
     wallet.append(totals, withdraw, note);
     const grid = node("div", "grade-grid");
-    for (const candidate of levels) {
-      const choice = button("", "grade-choice", () => selectLevel(candidate));
+    for (const candidate of grades) {
+      const choice = button("", "grade-choice", () => selectGrade(candidate));
       choice.dataset.grade = candidate.id;
+      const title = node("span", "grade-title");
+      const complete = node("span", "grade-complete", "완료");
+      complete.hidden = true;
+      title.append(node("strong", "", candidate.label), complete);
       const known = node("b", "", "—");
       known.dataset.gradeMastery = "";
       const status = node("span", "grade-mastery");
@@ -499,10 +530,10 @@
       meter.max = candidate.entries.length;
       meter.value = 0;
       meter.setAttribute("aria-hidden", "true");
-      const scope = candidate.legacy ? "5~8급 한자 전체" : `신출 한자 ${candidate.entries.length}자`;
+      const scope = `신출 한자 ${candidate.entries.length}자`;
       const reward = node("span", "grade-reward");
-      reward.append("정답 1문제당 ", node("b", "", `${candidate.reward}원`));
-      choice.append(node("strong", "", candidate.label), node("span", "grade-scope", scope), status, meter, reward);
+      reward.append("정답 1문제당 ", node("b", "", `${candidate.group.reward}원`));
+      choice.append(title, node("span", "grade-scope", scope), status, meter, reward);
       grid.append(choice);
     }
     const sources = node("a", "grade-sources", "자료 출처");
@@ -514,8 +545,8 @@
     if (moveFocus) focus(heading);
   }
 
-  function selectLevel(candidate) {
-    level = candidate;
+  function selectGrade(candidate) {
+    grade = candidate;
     entries = candidate.entries;
     question = null;
     cloudMessage.hidden = true;
@@ -530,19 +561,21 @@
   function showHome(moveFocus = true) {
     refreshProgress();
     const fragment = home.content.cloneNode(true);
-    const scope = level.legacy ? "선정한자" : "신출 한자";
     fragment.querySelector(".hero-copy").prepend(button("급수 선택", "grade-back", () => showGrades()));
-    fragment.querySelector(".hero-label").textContent = `대한검정회 ${scope} ${entries.length}자`;
-    fragment.getElementById("hero-title").textContent = `${level.label} 학습`;
-    fragment.querySelector(".score-note").textContent = `정답 1문제당 ${level.reward}원이 적립돼요.`;
+    fragment.querySelector(".hero-label").textContent = `대한검정회 신출 한자 ${entries.length}자`;
+    fragment.getElementById("hero-title").textContent = `${grade.label} 학습`;
+    fragment.querySelector(".score-note").textContent = `정답 1문제당 ${grade.group.reward}원이 적립돼요.`;
     fragment.getElementById("storage-note").replaceWith(storageNotice());
+    const rewardLabel = grade.group === basic ? "8~5급 합계" : "이 급수";
     for (const mode of Object.keys(modes)) {
+      fragment.querySelector(`[data-score-label="${mode}"]`).textContent =
+        `${rewardLabel} · ${modes[mode].name}`;
       const count = completed(entries, progress, mode).length;
       const bar = fragment.querySelector(`[data-progress="${mode}"]`);
       bar.max = entries.length;
       bar.value = count;
       fragment.querySelector(`[data-progress-text="${mode}"]`).textContent =
-        `${progressFor(level) ? count : "—"} / ${entries.length}`;
+        `${progressFor(grade.group) ? count : "—"} / ${entries.length}`;
       const start = fragment.querySelector(`[data-mode="${mode}"]`);
       start.disabled = !canStudy();
       if (count === entries.length) start.textContent = `${modes[mode].name} 완료`;
@@ -596,7 +629,7 @@
     const page = node("section", "library");
     const heading = node("h1", "", "내가 익힌 한자");
     page.append(button("홈", "quiet", () => showHome()), heading,
-      node("p", "page-note", `두 방향에서 모두 익힌 한자 ${known.length} / ${entries.length}`));
+      node("p", "page-note", `${grade.label} · 두 방향에서 모두 익힌 한자 ${known.length} / ${entries.length}`));
     if (known.length) {
       const list = node("ul", "library-grid");
       for (const entry of known) {
@@ -624,6 +657,9 @@
       node("p", "", `이 방향에서 한자 ${entries.length}자를 모두 익혔어요.`));
     if (completed(entries, progress, other).length < entries.length) {
       page.append(button(modes[other].name + " 시작", "primary", () => nextQuestion(other)));
+    } else {
+      const next = grades[grades.indexOf(grade) + 1];
+      if (next) page.append(button(next.label + " 공부하기", "primary", () => selectGrade(next)));
     }
     page.append(button("내가 익힌 한자", "quiet", showLibrary),
       button("홈", "quiet", () => showHome()));
@@ -660,7 +696,7 @@
       progressBar.value = count;
     };
     update();
-    toolbar.append(button("홈", "quiet", () => showHome()), node("h1", "", `${level.label} · ${modes[mode].name}`), progressLabel);
+    toolbar.append(button("홈", "quiet", () => showHome()), node("h1", "", `${grade.label} · ${modes[mode].name}`), progressLabel);
     const card = node("div", "question-card");
     const heading = node("h2", "", modes[mode].question);
     const clue = node("p", mode === "character" ? "clue glyph" : "clue",
@@ -712,7 +748,7 @@
     updateHeader();
     const {correct, count} = result;
     const title = node("h2", "feedback-title", correct ? (count === goal ? "이 방향에서 익혔어요!" : "정답이에요!") : "정답을 확인해 보세요");
-    if (correct) title.append(node("span", "score-gain", `+${level.reward}원`));
+    if (correct) title.append(node("span", "score-gain", `+${grade.group.reward}원`));
     const status = count === goal && !correct
       ? "이 글자는 다른 기기에서 이미 익혔어요."
       : count === goal
@@ -756,12 +792,12 @@
     options[Number(event.key) - 1].click();
   });
   window.addEventListener("storage", event => {
-    const relevant = levels.filter(candidate => event.key === candidate.key || event.key === null);
+    const relevant = progressGroups.filter(candidate => event.key === candidate.key || event.key === null);
     if (!relevant.length) return;
     relevant.forEach(refreshGuest);
-    if (!account.uid && level) progress = progressFor(level) ?? emptyProgress();
+    if (!account.uid && grade) progress = progressFor(grade.group) ?? emptyProgress();
     updateCloudPanel();
-    if (view === "home" && !account.uid && relevant.includes(level)) showHome(false);
+    if (view === "home" && !account.uid && relevant.includes(grade.group)) showHome(false);
     else updateHeader();
   });
 
@@ -781,7 +817,7 @@
     cloudAction.disabled = !cloud || phase === "initializing" || cloudBusy;
     cloudRetry.hidden = phase !== "error";
     cloudRetry.disabled = cloudBusy;
-    const local = level && phase === "ready" && account.profile === "primary" && loadGuest();
+    const local = grade && phase === "ready" && account.profile === "primary" && guestGradeProgress();
     cloudImport.hidden = !local || !Object.keys(modes).some(mode =>
       Object.keys(local[mode]).some(id => progress[mode][id] === undefined));
     cloudImport.disabled = cloudBusy;
@@ -798,10 +834,10 @@
       answered = false;
     }
     const previousPhase = account.phase;
-    const previousProgress = progressFor(level);
+    const previousProgress = progressFor(grade?.group);
     account = next;
-    if (!next.uid) levels.forEach(refreshGuest);
-    progress = progressFor(level) ?? emptyProgress();
+    if (!next.uid) progressGroups.forEach(refreshGuest);
+    progress = progressFor(grade?.group) ?? emptyProgress();
     updateCloudPanel();
     if (next.uid && next.profile === null) {
       if (view !== "profiles" || switched) showProfiles();
@@ -812,8 +848,8 @@
       showGrades();
       return;
     }
-    const activeChanged = previousProgress !== progressFor(level);
-    if (level && view === "home" && (activeChanged || previousPhase !== next.phase)) showHome(false);
+    const activeChanged = previousProgress !== progressFor(grade?.group);
+    if (grade && view === "home" && (activeChanged || previousPhase !== next.phase)) showHome(false);
     else if (view === "library" && activeChanged) showLibrary();
     else updateHeader();
   }
@@ -847,7 +883,7 @@
     : cloud.login().then(() => undefined)));
   cloudRetry.addEventListener("click", () => cloudInteraction(() => cloud.retry()));
   cloudImport.addEventListener("click", () => cloudInteraction(async () => {
-    const imported = await cloud.importGuest(level, loadGuest() ?? emptyProgress());
+    const imported = await cloud.importGuest(grade.group, guestGradeProgress() ?? emptyProgress());
     return imported ? `이 브라우저의 학습 기록 ${imported}개를 가져왔습니다.` : "가져올 새 학습 기록이 없습니다.";
   }));
   const usesCloud = /^https?:$/.test(location.protocol);
@@ -859,7 +895,7 @@
   if (usesCloud) {
     updateCloudPanel();
     import("./firebase-sync.js?v=profiles-1").then(({connectDashboard}) => {
-      cloud = connectDashboard(levels, onAccountChange, {withProfiles:true});
+      cloud = connectDashboard(progressGroups, onAccountChange, {withProfiles:true});
       updateCloudPanel();
       updateHeader();
     }).catch(() => onAccountChange({phase: "unavailable", uid: null}));

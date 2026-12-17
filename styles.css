@@ -142,10 +142,9 @@ button:disabled { cursor: default; }
 .profile-editor input { width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid #a0b7c4; color: var(--ink); font: inherit; font-size: 1.1rem; }
 .profile-editor .profile-error { color: #98392b; }
 .profile-error:empty { display: none; }
-.grade-picker { display: grid; gap: clamp(12px, 2.5vw, 24px); }
-.grade-intro { display: flex; align-items: center; justify-content: space-between; gap: clamp(16px, 4vw, 42px); padding: clamp(22px, 4vw, 46px); color: #fff; background: linear-gradient(120deg, #142a3a, #245269); border-radius: 24px; }
-.grade-intro h1 { font-size: clamp(2.1rem, 4.4vw, 3.5rem); letter-spacing: -.045em; line-height: 1.15; }
-.grade-intro p { color: #e5edf0; margin-top: 8px; font-size: clamp(1rem, 1.7vw, 1.2rem); }
+.grade-picker { display: grid; gap: clamp(12px, 2vh, 20px); }
+.grade-intro { padding: clamp(14px, 2.4vh, 26px) clamp(18px, 3vw, 34px); color: #fff; background: linear-gradient(120deg, #142a3a, #245269); border-radius: 18px; }
+.grade-intro h1 { font-size: clamp(1.65rem, 3.5vw, 2.7rem); letter-spacing: -.045em; line-height: 1.2; }
 .grade-wallet { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 10px 18px; padding: clamp(12px, 2vw, 20px); border: 1px solid var(--line); border-radius: 18px; background: white; }
 .wallet-totals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 12px; margin: 0; }
 .wallet-tile { display: grid; align-content: center; padding: 8px clamp(6px, 1.2vw, 14px); }
@@ -183,10 +182,17 @@ button:disabled { cursor: default; }
 .history-list time { color: var(--muted); }
 .history-list strong { font-size: 1.15rem; font-variant-numeric: tabular-nums; }
 .history-more { margin-top: 12px; }
-.grade-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: clamp(10px, 1.6vw, 18px); }
-.grade-choice { min-height: clamp(120px, 16vw, 172px); display: grid; align-content: center; gap: 5px; padding: clamp(12px, 1.75vw, 22px); border: 1px solid var(--line); border-radius: 18px; background: #fff; color: var(--blue); text-align: left; }
-.grade-choice:first-child { background: #eaf2f8; border-color: #bed1de; }
-.grade-choice:hover { background: #e5f0f6; border-color: var(--blue); }
+.grade-grid { display: grid; grid-template-columns: repeat(20, minmax(0, 1fr)); gap: clamp(10px, 1.4vw, 18px); }
+.grade-choice { grid-column: span 4; display: grid; align-content: center; gap: 4px; padding: clamp(10px, 1.55vw, 20px); border: 1px solid var(--line); border-radius: 18px; background: #fff; color: var(--blue); text-align: left; }
+.grade-choice:nth-child(n+6) { grid-column: span 5; }
+.grade-title { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+.grade-next { background: #eaf3fb; border-color: #6592b3; box-shadow: inset 0 0 0 1px #6592b3; }
+.grade-done { --accent: var(--green); background: #f4fbf7; border-color: #bcdacf; }
+.grade-done strong { color: var(--green); }
+.grade-complete { padding: 2px 8px; font-size: .83rem; font-weight: 700; border-radius: 8px; background: #d9eee3; color: #1e624c; white-space: nowrap; }
+@media (hover: hover) {
+  .grade-choice:hover { border-color: var(--blue); box-shadow: inset 0 0 0 1px var(--blue); }
+}
 .grade-choice strong { font-size: clamp(1.45rem, 2.8vw, 2.1rem); line-height: 1.18; }
 .grade-scope { font-size: clamp(.875rem, 1.4vw, 1rem); color: var(--muted); }
 .grade-mastery { font-size: clamp(.875rem, 1.35vw, 1.05rem); color: var(--ink); }
@@ -197,13 +203,41 @@ button:disabled { cursor: default; }
 .grade-sources { justify-self: end; font-size: .85rem; color: var(--muted); }
 .grade-back { color: #fff; background: transparent; border: 1px solid #ffffff77; border-radius: 9px; min-height: 44px; padding: 5px 12px; margin-bottom: 12px; font-weight: 700; }
 .grade-back:hover { background: #ffffff21; }
+@media (max-width: 759px) {
+  .grade-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .grade-choice, .grade-choice:nth-child(n+6) { grid-column: auto; }
+}
 @media (max-width: 650px) {
-  .grade-intro { align-items: stretch; flex-direction: column; }
   .wallet-totals { grid-column: 1 / -1; }
   .wallet-note { grid-column: 1; grid-row: 2; }
   .grade-wallet > .primary { grid-column: 2; grid-row: 2; }
+}
+@media (max-width: 510px) {
   .grade-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .grade-choice:first-child { grid-column: 1 / -1; }
+}
+@media (min-width: 760px) and (max-height: 880px) {
+  .grade-picker { gap: 12px; }
+  .grade-intro { padding-block: 12px; }
+  .grade-wallet { padding-block: 12px; row-gap: 6px; }
+  .grade-choice { padding-block: 12px; }
+}
+@media (min-width: 760px) and (max-height: 735px) {
+  .grade-picker { gap: 8px; }
+  .grade-intro { padding: 0; background: transparent; color: var(--ink); }
+  .grade-intro h1 { font-size: 1.65rem; }
+  .grade-wallet { padding: 8px 14px; row-gap: 4px; }
+  .wallet-tile { padding-block: 4px; }
+  .wallet-amount { font-size: 1.4rem; }
+  .grade-choice { padding: 10px; gap: 2px; }
+  .grade-choice strong { font-size: 1.5rem; }
+  .grade-grid { gap: 10px; }
+  .grade-reward { margin-top: 2px; }
+}
+@media (min-width: 760px) and (max-width: 880px) {
+  .grade-choice { padding-inline: 9px; }
+  .grade-mastery { font-size: .84rem; }
+  .grade-complete { padding-inline: 6px; }
 }
 .hero { position: relative; isolation: isolate; display: grid; grid-template-columns: 1fr 0.85fr; overflow: hidden; align-items: center; min-height: 322px; padding: 36px 50px; color: #fff; background: linear-gradient(120deg, #142a3a, #245269); border-radius: 24px; }
 .hero-copy { z-index: 1; }
