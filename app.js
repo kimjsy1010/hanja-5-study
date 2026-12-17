@@ -18,6 +18,7 @@
   const app = document.getElementById("app");
   const home = document.getElementById("home-template");
   const libraryButton = document.getElementById("open-library");
+  const learnerControls = document.getElementById("learner-controls");
   const profileSwitch = document.getElementById("profile-switch");
   const currentLearner = document.getElementById("current-learner");
   const mastery = document.getElementById("header-mastery");
@@ -147,10 +148,11 @@
   }
 
   function updateHeader() {
-    profileSwitch.hidden = !account.profile;
+    learnerControls.hidden = !account.profile;
+    learnerControls.dataset.profile = account.profile ?? "";
     profileSwitch.disabled = account.phase !== "ready" || cloudBusy || (view === "quiz" && busy);
-    currentLearner.textContent = account.names?.[account.profile] ?? "";
-    profileSwitch.dataset.profile = account.profile ?? "";
+    const name = account.names?.[account.profile] ?? "";
+    if (currentLearner.textContent !== name) currentLearner.textContent = name;
     document.getElementById("brand").setAttribute("aria-label",
       view === "profiles" ? "한자 마스터 프로필 선택" : "한자 마스터 급수 선택");
     libraryButton.hidden = !level;

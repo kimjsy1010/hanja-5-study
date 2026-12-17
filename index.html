@@ -12,11 +12,11 @@
   <link rel="manifest" href="./manifest.webmanifest?v=grades-1">
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
   <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png">
-  <link rel="stylesheet" href="./styles.css?v=profiles-1">
+  <link rel="stylesheet" href="./styles.css?v=learner-header-1">
   <script defer src="./hanja-data.js"></script>
   <script defer src="./hanja-levels.js"></script>
   <script defer src="./quiz.js"></script>
-  <script defer src="./app.js?v=profiles-1"></script>
+  <script defer src="./app.js?v=learner-header-1"></script>
 </head>
 <body>
   <header class="site-header">
@@ -25,10 +25,14 @@
         <span class="brand-mark" aria-hidden="true">字</span>
         <span>한자 마스터</span>
       </button>
-      <button class="profile-switch" id="profile-switch" type="button" hidden>
-        <strong id="current-learner"></strong>
-        <span>프로필 전환</span>
-      </button>
+      <div class="learner-controls" id="learner-controls" hidden>
+        <p class="learner-status" role="status">
+          <span class="learner-icon" aria-hidden="true"></span>
+          <strong id="current-learner"></strong>
+          <span>공부 중</span>
+        </p>
+        <button class="profile-switch" id="profile-switch" type="button">다른 사람 선택</button>
+      </div>
       <button class="library-link" id="open-library" type="button" hidden>내가 익힌 한자 <strong id="header-mastery">0</strong></button>
     </div>
   </header>

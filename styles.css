@@ -35,21 +35,39 @@ button:focus-visible { outline: 3px solid #b26912; outline-offset: 4px; }
 button:disabled { cursor: default; }
 .primary:disabled { opacity: .6; }
 .app-shell { width: min(100% - 36px, 960px); margin: 32px auto 40px; }
-.profile-switch {
-  display: inline-flex;
+.learner-controls {
+  display: flex;
   align-items: center;
-  gap: 10px;
-  min-height: 44px;
+  gap: 16px;
+  min-width: 0;
   margin-left: auto;
-  padding: 6px 14px;
-  background: #e8f3ef;
-  color: var(--green);
-  border: 1px solid #c9e2d9;
-  border-radius: 12px;
 }
-.profile-switch[data-profile="second"] { background: #eaf0fc; border-color: #cbd8ef; color: #374f85; }
-.profile-switch strong { font-size: 1.1rem; }
-.profile-switch span { font-size: .875rem; white-space: nowrap; }
+.learner-status { display: flex; align-items: center; gap: 7px; color: var(--muted); white-space: nowrap; }
+.learner-status strong { font-size: 1.2rem; color: var(--ink); white-space: normal; line-height: 1.25; }
+.learner-icon {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  margin-right: 2px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #f6b445 0 41%, #e0f2e9 44%);
+}
+.learner-controls[data-profile="second"] .learner-icon {
+  background: radial-gradient(circle at 64% 35%, #e3ebfd 0 30%, transparent 33%),
+    radial-gradient(circle, #3b548b 0 43%, #e3ebfd 46%);
+}
+.profile-switch {
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px solid #bed2e1;
+  border-radius: 12px;
+  background: #eef5fa;
+  color: var(--blue);
+  white-space: nowrap;
+  font-weight: 700;
+}
+.profile-switch:hover:not(:disabled) { background: #deecf6; border-color: var(--blue); }
+.profile-switch:disabled { opacity: .55; }
 .profile-picker { width: min(100%, 850px); margin: clamp(16px, 6vh, 70px) auto 0; }
 .profile-tools { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .profile-tools h1 { font-size: clamp(1.55rem, 3.7vw, 2.65rem); letter-spacing: -.045em; }
@@ -360,6 +378,14 @@ progress::-moz-progress-bar { background: var(--accent, var(--blue)); border-rad
   .choice-status { grid-column: 2; text-align: left; margin: 0; }
 }
 
+@media (max-width: 740px) {
+  .header-inner:has(.learner-controls:not([hidden])) { flex-wrap: wrap; padding-block: 8px; gap: 6px; }
+  .learner-controls { flex-basis: 100%; order: 1; justify-content: space-between; gap: 10px; padding-top: 6px; border-top: 1px solid var(--line); }
+  .learner-status { gap: 5px; font-size: .9rem; }
+  .learner-status strong { font-size: 1.05rem; }
+  .profile-switch { padding-inline: 12px; font-size: .93rem; }
+}
+
 @media (max-width: 600px) {
   .profile-picker { margin-top: 12px; }
   .profile-grid { grid-template-columns: 1fr; margin-top: 14px; }
@@ -368,10 +394,6 @@ progress::-moz-progress-bar { background: var(--accent, var(--blue)); border-rad
   .profile-stats { padding-block: 12px; gap: 4px; }
   .profile-start { margin-bottom: 15px; padding: 10px; }
   .profile-tools .quiet { padding-inline: 10px; }
-  .header-inner:has(.profile-switch:not([hidden])) { flex-wrap: wrap; padding-block: 8px; gap: 6px; }
-  .profile-switch { gap: 6px; max-width: 100%; padding-inline: 10px; }
-  .profile-switch strong { font-size: 1rem; }
-  .profile-switch:not([hidden]) + .library-link { margin-left: auto; }
   .header-inner, .app-shell, .cloud-panel { width: calc(100% - 28px); }
   .header-inner { min-height: 62px; }
   .library-link { font-size: .88rem; padding-inline: 8px; }
