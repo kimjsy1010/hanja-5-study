@@ -190,8 +190,21 @@ button:disabled { cursor: default; }
 .grade-done { --accent: var(--green); background: #f4fbf7; border-color: #bcdacf; }
 .grade-done strong { color: var(--green); }
 .grade-complete { padding: 2px 8px; font-size: .83rem; font-weight: 700; border-radius: 8px; background: #d9eee3; color: #1e624c; white-space: nowrap; }
+.grade-locked {
+  --accent: #879ba8;
+  background: #edf1f3;
+  color: #506776;
+  border-color: #d2dde3;
+  opacity: 1;
+}
+.grade-lock { position: relative; width: 16px; height: 13px; margin: 5px 3px 0; border-radius: 3px; background: #657b89; }
+.grade-lock::before { content: ""; position: absolute; bottom: 100%; left: 2px; width: 8px; height: 7px; border: 2px solid #657b89; border-bottom: 0; border-radius: 8px 8px 0 0; }
+.grade-lock::after { content: ""; position: absolute; top: 4px; left: 7px; width: 2px; height: 5px; border-radius: 2px; background: white; }
+.grade-requirement { font-size: clamp(.875rem, 1.35vw, 1rem); font-weight: 700; }
+.grade-locked .grade-reward { color: #536a78; }
+.grade-locked .grade-meter { background: #dce4e8; }
 @media (hover: hover) {
-  .grade-choice:hover { border-color: var(--blue); box-shadow: inset 0 0 0 1px var(--blue); }
+  .grade-choice:enabled:hover { border-color: var(--blue); box-shadow: inset 0 0 0 1px var(--blue); }
 }
 .grade-choice strong { font-size: clamp(1.45rem, 2.8vw, 2.1rem); line-height: 1.18; }
 .grade-scope { font-size: clamp(.875rem, 1.4vw, 1rem); color: var(--muted); }
@@ -236,7 +249,7 @@ button:disabled { cursor: default; }
 }
 @media (min-width: 760px) and (max-width: 880px) {
   .grade-choice { padding-inline: 9px; }
-  .grade-mastery { font-size: .84rem; }
+  .grade-mastery, .grade-requirement { font-size: .84rem; }
   .grade-complete { padding-inline: 6px; }
 }
 .hero { position: relative; isolation: isolate; display: grid; grid-template-columns: 1fr 0.85fr; overflow: hidden; align-items: center; min-height: 322px; padding: 36px 50px; color: #fff; background: linear-gradient(120deg, #142a3a, #245269); border-radius: 24px; }

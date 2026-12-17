@@ -91,6 +91,20 @@
     return account.uid ? account.progressByLevel?.[target.id] : memoryProgress.get(target.id);
   }
 
+  function gradeStates() {
+    const states = new Map();
+    let locked = false;
+    for (const candidate of grades) {
+      const saved = progressFor(candidate.group);
+      const known = saved ? completed(candidate.entries, saved).length : null;
+      const done = known === candidate.entries.length;
+      states.set(candidate, {known, done, locked});
+      // Earlier versions allowed out-of-order study. A later result cannot skip a gap.
+      if (!done) locked = true;
+    }
+    return states;
+  }
+
   function guestGradeProgress() {
     const saved = loadGuest(grade.group);
     if (!saved) return null;
@@ -192,17 +206,18 @@
       updateProfileCards();
     } else if (view === "grades") {
       updateWallet(total);
-      let nextFound = false;
-      for (const candidate of grades) {
+      for (const [candidate, {known, done, locked}] of gradeStates()) {
         const card = app.querySelector(`[data-grade="${candidate.id}"]`);
-        const saved = progressFor(candidate.group);
-        const known = saved ? completed(candidate.entries, saved).length : null;
-        const done = known === candidate.entries.length;
-        const next = known !== null && !done && !nextFound;
-        if (next) nextFound = true;
-        card.classList.toggle("grade-next", next);
-        card.classList.toggle("grade-done", done);
-        card.querySelector(".grade-complete").hidden = !done;
+        const showLock = locked && known !== null;
+        card.disabled = locked || known === null;
+        card.classList.toggle("grade-next", !card.disabled && !done);
+        card.classList.toggle("grade-done", done && !locked);
+        card.classList.toggle("grade-locked", showLock);
+        card.querySelector(".grade-complete").hidden = !done || locked;
+        card.querySelector(".grade-lock").hidden = !showLock;
+        card.querySelector(".grade-requirement").hidden = !showLock;
+        card.querySelector(".grade-mastery").hidden = showLock && !known;
+        card.querySelector(".grade-scope").hidden = showLock && known > 0;
         card.querySelector("[data-grade-mastery]").textContent = known ?? "—";
         card.querySelector("progress").value = known ?? 0;
       }
@@ -515,13 +530,18 @@
     note.setAttribute("role", "status");
     wallet.append(totals, withdraw, note);
     const grid = node("div", "grade-grid");
-    for (const candidate of grades) {
+    for (const [index, candidate] of grades.entries()) {
       const choice = button("", "grade-choice", () => selectGrade(candidate));
       choice.dataset.grade = candidate.id;
       const title = node("span", "grade-title");
       const complete = node("span", "grade-complete", "완료");
       complete.hidden = true;
-      title.append(node("strong", "", candidate.label), complete);
+      const lock = node("span", "grade-lock");
+      lock.setAttribute("role", "img");
+      lock.setAttribute("aria-label", "잠김");
+      const requirement = node("span", "grade-requirement",
+        index === 0 ? "" : grades[index - 1].label + " 완료 후 열림");
+      title.append(node("strong", "", candidate.label), complete, lock);
       const known = node("b", "", "—");
       known.dataset.gradeMastery = "";
       const status = node("span", "grade-mastery");
@@ -533,7 +553,7 @@
       const scope = `신출 한자 ${candidate.entries.length}자`;
       const reward = node("span", "grade-reward");
       reward.append("정답 1문제당 ", node("b", "", `${candidate.group.reward}원`));
-      choice.append(title, node("span", "grade-scope", scope), status, meter, reward);
+      choice.append(title, node("span", "grade-scope", scope), status, requirement, meter, reward);
       grid.append(choice);
     }
     const sources = node("a", "grade-sources", "자료 출처");
@@ -546,6 +566,7 @@
   }
 
   function selectGrade(candidate) {
+    if (!canStudy(candidate)) return;
     grade = candidate;
     entries = candidate.entries;
     question = null;
@@ -554,8 +575,10 @@
     updateCloudPanel();
   }
 
-  function canStudy() {
-    return !["initializing", "loading", "error"].includes(account.phase) && account.profile !== null;
+  function canStudy(candidate = grade) {
+    if (!candidate || account.profile === null || ["initializing", "loading", "error"].includes(account.phase)) return false;
+    const state = gradeStates().get(candidate);
+    return state && state.known !== null && !state.locked;
   }
 
   function showHome(moveFocus = true) {
@@ -659,7 +682,7 @@
       page.append(button(modes[other].name + " 시작", "primary", () => nextQuestion(other)));
     } else {
       const next = grades[grades.indexOf(grade) + 1];
-      if (next) page.append(button(next.label + " 공부하기", "primary", () => selectGrade(next)));
+      if (next && canStudy(next)) page.append(button(next.label + " 공부하기", "primary", () => selectGrade(next)));
     }
     page.append(button("내가 익힌 한자", "quiet", showLibrary),
       button("홈", "quiet", () => showHome()));
@@ -668,11 +691,11 @@
   }
 
   function nextQuestion(mode) {
+    refreshProgress();
     if (!canStudy()) {
-      showHome();
+      showGrades();
       return;
     }
-    refreshProgress();
     question = makeQuestion(entries, progress, mode);
     if (!question) {
       renderComplete(mode);
@@ -722,6 +745,10 @@
 
   async function reveal(active, selected, feedback, update) {
     if (busy || answered || view !== "quiz") return;
+    if (!canStudy()) {
+      showGrades();
+      return;
+    }
     busy = true;
     profileSwitch.disabled = true;
     let result;
@@ -747,7 +774,10 @@
     busy = false;
     updateHeader();
     const {correct, count} = result;
+    const cleared = correct && count === goal && completed(entries, progress).length === entries.length;
+    const next = cleared ? grades[grades.indexOf(grade) + 1] : null;
     const title = node("h2", "feedback-title", correct ? (count === goal ? "이 방향에서 익혔어요!" : "정답이에요!") : "정답을 확인해 보세요");
+    if (cleared) title.textContent = grade.label + " 완료!";
     if (correct) title.append(node("span", "score-gain", `+${grade.group.reward}원`));
     const status = count === goal && !correct
       ? "이 글자는 다른 기기에서 이미 익혔어요."
@@ -764,8 +794,11 @@
     details.append(studyEntry(active.answer, "정답"));
     if (!correct) details.append(studyEntry(selected, "내가 고른 답"));
     if (!account.uid && !storageAvailable) details.append(storageNotice());
-    feedback.replaceChildren(title, node("p", "feedback-status", status), details,
-      button("다음 문제", "primary", () => nextQuestion(active.mode)));
+    const continueButton = next
+      ? button(next.label + " 공부하기", "primary", () => selectGrade(next))
+      : button(cleared ? "완료 화면 보기" : "다음 문제", "primary", () => nextQuestion(active.mode));
+    feedback.replaceChildren(title, node("p", "feedback-status", next ? next.label + "이 열렸어요!" : status),
+      details, continueButton);
     for (const [index, option] of options.entries()) {
       const entry = active.choices[index];
       option.disabled = true;
@@ -795,6 +828,10 @@
     const relevant = progressGroups.filter(candidate => event.key === candidate.key || event.key === null);
     if (!relevant.length) return;
     relevant.forEach(refreshGuest);
+    if (!account.uid && grade && !canStudy()) {
+      showGrades(false);
+      return;
+    }
     if (!account.uid && grade) progress = progressFor(grade.group) ?? emptyProgress();
     updateCloudPanel();
     if (view === "home" && !account.uid && relevant.includes(grade.group)) showHome(false);
@@ -844,7 +881,7 @@
       else updateHeader();
       return;
     }
-    if (switched || view === "profiles") {
+    if (switched || view === "profiles" || (grade && next.phase === "ready" && !canStudy())) {
       showGrades();
       return;
     }
