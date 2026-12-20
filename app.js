@@ -593,7 +593,7 @@
       `글자마다 각 방향에서 연속 1·2·3회를 처음 달성할 때마다 ${rate}원씩 받아요. 양방향을 모두 마치면 보너스 ${bonus}원!`;
     fragment.getElementById("storage-note").replaceWith(storageNotice());
     const rewardLabel = grade.label;
-    let finished = 0;
+    const finished = [];
     for (const mode of Object.keys(modes)) {
       fragment.querySelector(`[data-score-label="${mode}"]`).textContent =
         `${rewardLabel} · ${modes[mode].name}`;
@@ -606,22 +606,24 @@
       const start = fragment.querySelector(`[data-mode="${mode}"]`);
       start.disabled = !canStudy();
       if (count === entries.length) {
-        finished++;
-        start.textContent = modes[mode].name + " 복습";
-        start.addEventListener("click", () => beginReview(mode, app.querySelector("#review-all")?.checked));
+        finished.push(mode);
+        start.disabled = true;
+        start.textContent = "복습 불러오는 중…";
       } else {
         start.addEventListener("click", () => nextQuestion(mode));
       }
     }
-    if (finished) {
-      const allDone = finished === Object.keys(modes).length;
+    if (finished.length) {
+      const allDone = finished.length === Object.keys(modes).length;
       const hero = fragment.querySelector(".hero");
       const help = fragment.querySelector(".hero-help");
       if (allDone) {
         fragment.getElementById("hero-title").textContent = grade.label + " 복습";
         fragment.querySelector(".hero-label").textContent = "두 방향 모두 학습 완료";
-        help.textContent = `한 번에 ${reviewSize}문제씩 풀고, 틀린 글자만 다시 연습해요.`;
-        fragment.querySelector(".score-note").textContent = "복습은 적립 없이 진행해요. 기존 진도와 적립금은 그대로예요.";
+        help.textContent = `선택한 글자를 모두 풀면 1회 완료! ${reviewSize}문제씩 나눠 풀어요.`;
+        fragment.querySelector(".score-note").textContent = account.uid
+          ? "복습은 자동 저장돼요. 적립금과 학습 진도는 그대로예요."
+          : "복습은 이 브라우저에 저장돼요. 추가 적립은 없어요.";
         const next = grades[grades.indexOf(grade) + 1];
         if (next && canStudy(next)) {
           fragment.querySelector(".storage-note").replaceWith(
@@ -635,6 +637,7 @@
       if (grade !== grades[0]) {
         hero.classList.add("has-review-scope");
         const scopes = node("fieldset", "review-scope");
+        scopes.disabled = true;
         scopes.append(node("legend", "", "복습 범위"));
         for (const [id, label, size] of [
           ["review-grade", grade.label + " 신출", entries.length],
@@ -653,6 +656,7 @@
       }
     }
     setView("home", fragment);
+    if (finished.length) showReviewProgress(finished);
     if (moveFocus) focus(document.getElementById("hero-title"));
   }
 
@@ -743,30 +747,155 @@
     return grades.slice(0, grades.indexOf(grade) + 1).flatMap(item => item.entries);
   }
 
-  function beginReview(mode, wholeExam = false) {
+  function reviewKey(mode, all) {
+    return grade.id + (all ? "-all-" : "-grade-") + mode;
+  }
+
+  function loadReview(key) {
+    if (account.uid) return cloud.loadReview(key);
+    return JSON.parse(localStorage.getItem("hanja-review-v1-" + key) ?? "null");
+  }
+
+  async function saveReview(round) {
+    const key = reviewKey(round.mode, round.scope > entries.length);
+    if (account.uid) return cloud.saveReview(key, round.state);
+    const localKey = "hanja-review-v1-" + key;
+    const write = () => {
+      const previous = JSON.parse(localStorage.getItem(localKey) ?? "null");
+      if ((previous?.revision ?? 0) !== round.state.revision - 1) throw new Error("review-changed");
+      localStorage.setItem(localKey, JSON.stringify(round.state));
+    };
+    if (navigator.locks && location.protocol !== "file:") return navigator.locks.request(localKey, write);
+    write();
+  }
+
+  function reviewError(error) {
+    const notice = node("p", "review-error", error.message === "review-changed"
+      ? "다른 기기에서 복습을 이어 갔어요. 최신 진도를 불러오세요."
+      : account.uid ? "복습 진도를 동기화하지 못했어요. 연결을 확인해 주세요."
+      : "복습을 저장할 수 없어요. 브라우저 저장 공간을 확인해 주세요.");
+    notice.setAttribute("role", "alert");
+    notice.append(button("다시 불러오기", "quiet", () => showHome()));
+    app.querySelector(".review-error")?.remove();
+    app.prepend(notice);
+  }
+
+  function formatCount(n) {
+    return n.toLocaleString("ko-KR");
+  }
+
+  async function showReviewProgress(finished) {
+    const hero = app.querySelector(".hero");
+    const allOption = hero.querySelector("#review-all");
+    const records = new Map();
+    const keys = finished.flatMap(mode => allOption
+      ? [reviewKey(mode, false), reviewKey(mode, true)] : [reviewKey(mode, false)]);
+    function render() {
+      for (const mode of finished) {
+        const round = records.get(reviewKey(mode, allOption?.checked));
+        const start = app.querySelector(`[data-mode="${mode}"]`);
+        const card = start.closest(".mode-card");
+        const meter = card.querySelector("progress");
+        const complete = round && !round.left && (!round.retry || round.done);
+        const newPass = complete && !round.unresolved;
+        const pass = round?.pass ?? 1;
+        const size = allOption?.checked ? examEntries().length : entries.length;
+        card.querySelector(".mode-progress span").textContent = complete
+          ? pass + "회 복습 완료" : pass + "회 복습";
+        card.querySelector(".mode-progress strong").textContent =
+          `${formatCount(round?.covered ?? 0)} / ${formatCount(size)}자`;
+        meter.setAttribute("aria-label", modes[mode].name + " 복습 진도");
+        meter.max = size;
+        meter.value = round?.covered ?? 0;
+        start.disabled = !canStudy();
+        start.textContent = !round ? modes[mode].name + " 복습"
+          : newPass ? (pass + 1) + "회 복습 시작"
+          : complete ? pass + "회 결과 · 오답 복습"
+          : round.retry && !round.done ? pass + "회 오답 이어 풀기"
+          : pass + "회 이어 풀기";
+        start.onclick = () => beginReview(mode, allOption?.checked, newPass);
+      }
+    }
+    try {
+      const saved = await Promise.all(keys.map(loadReview));
+      if (!hero.isConnected) return;
+      for (let i = 0; i < keys.length; i++) {
+        if (!saved[i]) continue;
+        const [,scope,mode] = keys[i].split("-");
+        const round = startReview(scope === "all" ? examEntries() : entries, mode, saved[i]);
+        records.set(keys[i], round);
+      }
+      if (allOption) {
+        const active = all => finished.some(mode => {
+          const round = records.get(reviewKey(mode, all));
+          return round && (round.left || round.unresolved);
+        });
+        const hasAny = all => finished.some(mode => records.has(reviewKey(mode, all)));
+        if ((active(true) && !active(false)) || (hasAny(true) && !hasAny(false))) allOption.checked = true;
+        hero.querySelector(".review-scope").disabled = false;
+        hero.addEventListener("change", render);
+      }
+      render();
+    } catch (error) {
+      if (hero.isConnected) reviewError(error);
+    }
+  }
+
+  async function openReview(round) {
+    const page = app.firstElementChild;
+    if (!canStudy() || page.hasAttribute("aria-busy")) return;
+    page.setAttribute("aria-busy", "true");
+    try {
+      await saveReview(round);
+      if (page.isConnected) nextQuestion(round.mode, round);
+    } catch (error) {
+      if (page.isConnected) reviewError(error);
+    } finally {
+      page.removeAttribute("aria-busy");
+    }
+  }
+
+  async function beginReview(mode, wholeExam = false, requestedNextPass = false) {
     if (!canStudy() || completed(entries, progress, mode).length !== entries.length) return;
-    const pool = wholeExam ? examEntries() : entries;
-    nextQuestion(mode, startReview(pool, mode));
+    const page = app.firstElementChild;
+    if (page.hasAttribute("aria-busy")) return;
+    page.setAttribute("aria-busy", "true");
+    try {
+      // Re-read at start: another tablet may have advanced while the menu was open.
+      const saved = await loadReview(reviewKey(mode, wholeExam));
+      if (!page.isConnected) return;
+      const round = startReview(wholeExam ? examEntries() : entries, mode, saved);
+      if (!saved || (round.done && !round.unresolved && (round.left || requestedNextPass))) {
+        const next = saved ? round.next() : round;
+        await saveReview(next);
+        if (page.isConnected) nextQuestion(mode, next);
+      } else if (round.done) reviewResults(round);
+      else nextQuestion(mode, round);
+    } catch (error) {
+      if (page.isConnected) reviewError(error);
+    } finally {
+      page.removeAttribute("aria-busy");
+    }
   }
 
   function reviewResults(round) {
     question = null;
     const page = node("section", "empty-panel completed-panel review-results");
-    const heading = node("h1", "", round.retry ? "오답 복습 결과" : "복습 결과");
+    const heading = node("h1", "", !round.left ? round.pass + "회 복습 완료!" :
+      (round.retry ? "오답 복습 결과" : "복습 결과"));
     page.append(node("p", "review-label", `${grade.label} · ${modes[round.mode].name} · 적립 없음`),
       heading, node("p", "review-total", `${round.size}문제 중 ${round.correct}문제 정답`));
-    if (round.errors) {
-      page.append(button(`틀린 ${round.errors}자 다시 풀기`, "primary",
-        () => nextQuestion(round.mode, round.retryMissed())));
+    page.append(node("p", "", `${round.pass}회 진도 ${formatCount(round.covered)} / ${formatCount(round.scope)}자 · 처음에 맞힌 글자 ${round.firstCorrect}자 · 남은 오답 ${round.unresolved}자`));
+    if (round.unresolved) {
+      page.append(button(`틀린 ${Math.min(reviewSize,round.unresolved)}자 다시 풀기`, "primary",
+        () => openReview(round.retryMissed())));
     }
-    const label = round.left ? `다음 ${Math.min(reviewSize, round.left)}문제` : "처음부터 다시 복습";
-    page.append(button(label, round.errors ? "quiet" : "primary", () => {
-      if (round.left) nextQuestion(round.mode, round.next());
-      else beginReview(round.mode, round.scope > entries.length);
-    }), button("홈", "quiet", () => showHome()));
+    const label = round.left ? `다음 ${Math.min(reviewSize, round.left)}문제` : `${round.pass + 1}회 복습 시작`;
+    page.append(button(label, round.unresolved ? "quiet" : "primary", () => openReview(round.next())),
+      button("홈", "quiet", () => showHome()));
     page.append(node("p", "review-foot", round.left
-      ? `전체 ${round.scope}자 중 ${round.left}자 남았어요. 홈으로 나가면 이번 복습은 끝나요.`
-      : `선택한 ${round.scope}자를 모두 풀었어요. 학습 진도와 적립금은 그대로예요.`));
+      ? "진도를 저장했어요. 다음에 이어서 풀 수 있어요."
+      : round.unresolved ? "다음 회차를 시작하면 이번 오답 목록은 지워져요." : "선택한 범위를 모두 풀었어요. 다음 회차에서는 순서가 바뀌어요."));
     setView("review-results", page);
     focus(heading);
   }
@@ -790,19 +919,19 @@
     const score = node("p", "quiz-score");
     if (review) {
       page.classList.add("review-quiz");
-      score.append(node("strong", "", review.retry ? "오답 복습" : "복습"), " · 적립 없음");
+      score.textContent = `${review.pass}회 ${review.retry ? "오답 복습" : "복습"} · 적립 없음`;
     } else {
       const scoreCount = node("strong", "", "0원");
       scoreCount.dataset.correct = "total";
       score.append("전체 누적 적립금 ", scoreCount);
     }
     const progressBar = node("progress", "quiz-progress-bar");
-    progressBar.max = review ? review.size : entries.length;
-    progressBar.setAttribute("aria-label", review ? "이번에 푼 복습 문제 수" : "이 방향에서 익힌 한자 수");
-    const update = () => {
-      if (review) {
-        progressLabel.textContent = `푼 문제 ${review.answered} / ${review.size}`;
-        progressBar.value = review.answered;
+    progressBar.max = review ? review.scope : entries.length;
+    progressBar.setAttribute("aria-label", review ? "이번 회차에서 복습한 한자 수" : "이 방향에서 익힌 한자 수");
+    const update = (current = review) => {
+      if (current) {
+        progressLabel.textContent = `${formatCount(current.covered)} / ${formatCount(current.scope)}자`;
+        progressBar.value = current.covered;
         return;
       }
       const count = completed(entries, progress, mode).length;
@@ -841,16 +970,40 @@
       showGrades();
       return;
     }
-    // Stop before either the guest write or the Firestore answer transaction.
+    // Review saves only its own checkpoint. Paid study never sees this answer.
     if (review) {
+      busy = true;
+      const next = review.answer(selected);
+      const page = feedback.closest(".quiz");
+      const homeButton = page.querySelector(".quiz-toolbar button");
+      homeButton.disabled = true;
+      profileSwitch.disabled = true;
+      page.setAttribute("aria-busy", "true");
+      const score = page.querySelector(".quiz-score");
+      const caption = score.textContent;
+      score.textContent = "복습 저장 중…";
+      try {
+        await saveReview(next);
+      } catch (error) {
+        if (question === active && page.isConnected) reviewError(error);
+        return;
+      } finally {
+        homeButton.disabled = false;
+        page.removeAttribute("aria-busy");
+        if (question === active && page.isConnected) {
+          busy = false;
+          score.textContent = caption;
+          updateHeader();
+        }
+      }
+      if (question !== active || !page.isConnected) return;
       answered = true;
-      const correct = review.answer(selected);
+      const correct = selected.id === active.answer.id;
       const title = node("h2", "feedback-title", correct ? "정답이에요!" : "정답을 확인해 보세요");
-      const status = `이번 복습에서 ${review.correct}문제 정답 · ${review.errors}문제 오답`;
-      const end = review.answered === review.size;
-      const proceed = button(end ? "복습 결과 보기" : "다음 문제", "primary",
-        () => end ? reviewResults(review) : nextQuestion(active.mode, review));
-      showFeedback(active, selected, feedback, update, title, status, proceed);
+      const status = `저장 완료 · 이번 묶음 ${next.answered} / ${next.size}문제 · 정답 ${next.correct}개`;
+      const proceed = button(next.done ? "복습 결과 보기" : "다음 문제", "primary",
+        () => next.done ? reviewResults(next) : nextQuestion(active.mode, next));
+      showFeedback(active, selected, feedback, () => update(next), title, status, proceed);
       return;
     }
     busy = true;
@@ -1042,7 +1195,7 @@
   showGrades(false);
   if (usesCloud) {
     updateCloudPanel();
-    import("./firebase-sync.js?v=milestones-1").then(({connectDashboard}) => {
+    import("./firebase-sync.js?v=review-passes-1").then(({connectDashboard}) => {
       cloud = connectDashboard(progressGroups, onAccountChange, {withProfiles:true});
       updateCloudPanel();
       updateHeader();

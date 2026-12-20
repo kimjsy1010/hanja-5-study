@@ -162,33 +162,80 @@
     return {mode, answer, choices: shuffle(choices, random)};
   }
 
-  // A review owns a shuffled deck, never a reference to a learner's saved progress.
+  // One pass covers the selected pool. A seed reproduces the order on a second
+  // device without re-writing a thousand IDs on every answer. Choices stay random.
   const reviewSize = 20;
-  function startReview(pool, mode, random = Math.random) {
-    const remaining = shuffle([...pool], random);
-    function round(targets, retry) {
+  function startReview(pool, mode, saved = null, random = Math.random) {
+    const fresh = (pass, revision) => ({
+      pass, revision, seed: Math.floor(random() * 0x100000000), start: 0,
+      answers: "", retry: [], retryAnswers: "",
+    });
+    const base = saved ?? fresh(1, 1);
+    const valid = n => Number.isSafeInteger(n) && n >= 0;
+    if (!pool.length || !Object.hasOwn(modes, mode) ||
+        !valid(base.pass) || !base.pass || !valid(base.revision) || !base.revision ||
+        !valid(base.seed) || base.seed >= 0x100000000 ||
+        !valid(base.start) || base.start >= pool.length || base.start % reviewSize ||
+        typeof base.answers !== "string" || !/^[012]*$/.test(base.answers) ||
+        base.answers.length > pool.length || base.answers.length < base.start ||
+        base.answers.length > base.start + reviewSize ||
+        !Array.isArray(base.retry) || base.retry.length > reviewSize ||
+        new Set(base.retry).size !== base.retry.length ||
+        typeof base.retryAnswers !== "string" || !/^[01]*$/.test(base.retryAnswers) ||
+        base.retryAnswers.length > base.retry.length ||
+        (base.retry.length && base.answers.length !== Math.min(pool.length, base.start + reviewSize)) ||
+        base.retry.some((n, i) => !valid(n) || base.answers[n] !== (base.retryAnswers[i] === "1" ? "2" : "0"))) {
+      throw new Error("Invalid review progress.");
+    }
+    let seed = base.seed;
+    const deck = shuffle([...pool].sort((a,b) => a.id - b.id), () => {
+      seed ^= seed << 13;
+      seed ^= seed >>> 17;
+      seed ^= seed << 5;
+      return (seed >>> 0) / 0x100000000;
+    });
+    function round(state) {
+      const {answers, retry, retryAnswers, start, pass, revision} = state;
+      const retrying = retry.length > 0;
+      const results = retrying ? retryAnswers : answers.slice(start);
+      const size = retrying ? retry.length : Math.min(reviewSize, deck.length - start);
+      const done = results.length === size;
+      const index = retrying ? retry[results.length] : answers.length;
       const missed = [];
-      let index = 0;
+      for (let i = 0; i < answers.length; i++) if (answers[i] === "0") missed.push(i);
+      const advance = change => round({...state, ...change, revision:revision + 1});
       return {
-        mode, retry, size: targets.length, scope: pool.length, left: remaining.length,
-        get answered() { return index; },
-        get correct() { return index - missed.length; },
-        get errors() { return missed.length; },
-        question() { return questionFor(pool, targets[index], mode, random); },
-        answer(selected) {
-          const entry = targets[index++];
-          if (selected.id === entry.id) return true;
-          missed.push(entry);
-          return false;
+        mode, state, pass, size, done, scope: pool.length, retry: retrying,
+        covered: answers.length, left: pool.length - answers.length,
+        answered: results.length, correct: results.replaceAll("0", "").length,
+        errors: results.split("0").length - 1, unresolved: missed.length,
+        firstCorrect: answers.split("1").length - 1,
+        question() {
+          if (done) throw new Error("Review batch finished.");
+          return questionFor(pool, deck[index], mode, random);
         },
-        retryMissed() { return round(shuffle([...missed], random), true); },
-        next: nextRound,
+        answer(selected) {
+          if (done) throw new Error("Review batch finished.");
+          const correct = selected.id === deck[index].id;
+          if (!retrying) return advance({answers:answers + Number(correct)});
+          // 0 = missed, 1 = right on first try, 2 = corrected in review.
+          return advance({
+            retryAnswers:retryAnswers + Number(correct),
+            answers:correct ? answers.slice(0, index) + "2" + answers.slice(index + 1) : answers,
+          });
+        },
+        retryMissed() {
+          if (!done || !missed.length) throw new Error("No review mistakes.");
+          return advance({retry:shuffle(missed, random).slice(0, reviewSize), retryAnswers:""});
+        },
+        next() {
+          if (!done) throw new Error("Finish this review batch first.");
+          if (answers.length === pool.length) return startReview(pool, mode, fresh(pass + 1, revision + 1), random);
+          return advance({start:answers.length, retry:[], retryAnswers:""});
+        },
       };
     }
-    function nextRound() {
-      return round(remaining.splice(0, reviewSize), false);
-    }
-    return nextRound();
+    return round(base);
   }
 
   globalThis.HanjaQuiz = {modes, goal, prepare, emptyProgress, readCorrectCounts, readProgress, parseProgress,

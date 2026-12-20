@@ -364,6 +364,12 @@ body:has(.review-quiz, .review-results) .cloud-panel { display: none; }
 .review-results .review-total { font-size: 1.4rem; font-weight: 700; margin: 12px 0 22px; }
 .review-results .review-foot { margin: 20px 0 0; color: var(--muted); word-break: keep-all; }
 .review-results button { min-height: 52px; }
+.review-error { grid-column: 1 / -1; padding: 12px; color: #873518; background: #fff0e7; border-radius: 12px; }
+.review-error button { margin-left: 10px; }
+.review-quiz[aria-busy] .choice { opacity: .7; cursor: wait; }
+.review-quiz .quiz-score { font-weight: 700; }
+.review-results p { word-break: keep-all; }
+.mode-progress { flex-wrap: wrap; }
 @media (max-width: 759px) {
   .hero.has-review-scope { grid-template-columns: 1fr; gap: 16px; }
 }
@@ -408,7 +414,7 @@ body:has(.review-quiz, .review-results) .cloud-panel { display: none; }
   .mode-card .primary, .feedback .primary { min-height: 58px; font-size: 1.23rem; }
   .app-shell > .storage-note { grid-area: storage; margin-top: 2px; }
   .app-shell > .next-grade { grid-area: storage; justify-self: end; margin: 0; }
-  .review-quiz .quiz-toolbar { grid-column: 1 / -1; margin-right: 195px; }
+  .review-quiz .quiz-toolbar { grid-column: 1 / -1; margin-right: 224px; }
   .review-quiz .quiz-score { grid-column: 2; }
   .mode-card > p { word-break: keep-all; }
 

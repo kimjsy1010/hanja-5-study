@@ -173,6 +173,35 @@ function connectDocuments(onChange, {withWithdrawals = false, withProfiles = fal
     }
   }
 
+  function reviewRef(key) {
+    if (!uid || !profile || phase !== "ready" || auth.currentUser?.uid !== uid) {
+      throw new Error("No active review account.");
+    }
+    return doc(db, profileRoot(profile), uid, "reviews", key);
+  }
+
+  async function loadReview(key) {
+    const owner = uid, id = profile, current = generation;
+    const snapshot = await getDocFromServer(reviewRef(key));
+    if (current !== generation || id !== profile || auth.currentUser?.uid !== owner) {
+      throw new Error("Review account changed.");
+    }
+    return snapshot.data() ?? null;
+  }
+
+  async function saveReview(key, state) {
+    const owner = uid, id = profile, current = generation;
+    const ref = reviewRef(key);
+    return runTransaction(db, async transaction => {
+      const previous = (await transaction.get(ref)).data();
+      if (current !== generation || id !== profile || auth.currentUser?.uid !== owner) {
+        throw new Error("Review account changed.");
+      }
+      if ((previous?.revision ?? 0) !== state.revision - 1) throw new Error("review-changed");
+      transaction.set(ref, state);
+    });
+  }
+
   async function update(target, change) {
     const current = generation;
     const owner = uid;
@@ -297,6 +326,8 @@ function connectDocuments(onChange, {withWithdrawals = false, withProfiles = fal
     },
     withdraw,
     getWithdrawalHistory,
+    loadReview,
+    saveReview,
     selectLevels(targets) {
       levels = targets;
       return load(auth.currentUser);
