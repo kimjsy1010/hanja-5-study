@@ -208,8 +208,9 @@
       for (const [candidate, {known, done, locked}] of states) {
         const card = app.querySelector(`[data-grade="${candidate.id}"]`);
         const showLock = locked && known !== null;
-        card.disabled = locked || known === null;
-        card.classList.toggle("grade-next", !card.disabled && !done);
+        const select = card.querySelector(".grade-select");
+        select.disabled = locked || known === null;
+        card.classList.toggle("grade-next", !select.disabled && !done);
         card.classList.toggle("grade-done", done && !locked);
         card.classList.toggle("grade-locked", showLock);
         card.querySelector(".grade-complete").hidden = !done || locked;
@@ -509,7 +510,9 @@
     let previousScope;
     for (const item of records) {
       const {pass, covered, scope, retrying, finished} = item.summary;
-      const row = node("span", "grade-review");
+      const row = button("", "grade-review", () => {
+        if (row.isConnected && cardReviews.get(item.key) === item) selectGrade(candidate, item);
+      });
       row.dataset.reviewKey = item.key;
       const direction = modes[item.mode].name;
       const range = item.all ? "전체" : "신출";
@@ -526,7 +529,8 @@
       const passLabel = compact ? pass + "회" + (retrying ? " 오답" : finished ? "✓" : "") : pass + status;
       counts.append(node("b", "", passLabel),
         node("span", "", compact ? count + "자" : `${count} / ${total}자`));
-      row.setAttribute("aria-label", `${range} ${direction} 복습 ${pass}${status}, ${total}자 중 ${count}자`);
+      const action = finished && !retrying ? "결과 보기" : "이어 풀기";
+      row.setAttribute("aria-label", `${candidate.label} ${range} ${direction} 복습 ${pass}${status}, ${total}자 중 ${count}자, ${action}`);
       row.append(heading, counts);
       rows.push(row);
     }
@@ -632,7 +636,8 @@
     wallet.append(totals, withdraw, note);
     const grid = node("div", "grade-grid");
     for (const [index, candidate] of grades.entries()) {
-      const choice = button("", "grade-choice", () => selectGrade(candidate));
+      const choice = node("div", "grade-choice");
+      const select = button("", "grade-select", () => selectGrade(candidate));
       choice.dataset.grade = candidate.id;
       const title = node("span", "grade-title");
       const complete = node("span", "grade-complete", "✓ 복습");
@@ -658,7 +663,8 @@
       reward.append("단계당 ", node("b", "", won(rate)), " · 완료 ", node("b", "", "+" + won(bonus)));
       const reviews = node("span", "grade-reviews");
       reviews.hidden = true;
-      choice.append(title, node("span", "grade-scope", scope), status, requirement, meter, reward, reviews);
+      select.append(title, node("span", "grade-scope", scope), status, requirement, meter, reward);
+      choice.append(select, reviews);
       grid.append(choice);
     }
     const sources = node("a", "grade-sources", "자료 출처");
@@ -670,13 +676,19 @@
     if (moveFocus) focus(heading);
   }
 
-  function selectGrade(candidate) {
+  function selectGrade(candidate, review = null) {
     if (!canStudy(candidate)) return;
     grade = candidate;
     entries = candidate.entries;
     question = null;
     cloudMessage.hidden = true;
-    showHome();
+    if (review) {
+      refreshProgress();
+      const loading = node("p", "empty-panel", "복습 진도를 불러오고 있어요.");
+      loading.setAttribute("role", "status");
+      setView("review-loading", loading);
+      beginReview(review.mode, review.all, {resume:true});
+    } else showHome();
     updateCloudPanel();
   }
 
@@ -919,7 +931,7 @@
           : complete ? pass + "회 결과 · 오답 복습"
           : round.retry && !round.done ? pass + "회 오답 이어 풀기"
           : pass + "회 이어 풀기";
-        start.onclick = () => beginReview(mode, allOption?.checked, newPass);
+        start.onclick = () => beginReview(mode, allOption?.checked, {newPass});
       }
     }
     try {
@@ -961,8 +973,11 @@
     }
   }
 
-  async function beginReview(mode, wholeExam = false, requestedNextPass = false) {
-    if (!canStudy() || completed(entries, progress, mode).length !== entries.length) return;
+  async function beginReview(mode, wholeExam = false, {newPass = false, resume = false} = {}) {
+    if (!canStudy() || completed(entries, progress, mode).length !== entries.length) {
+      if (resume) showGrades();
+      return;
+    }
     const page = app.firstElementChild;
     if (page.hasAttribute("aria-busy")) return;
     page.setAttribute("aria-busy", "true");
@@ -970,15 +985,21 @@
       // Re-read at start: another tablet may have advanced while the menu was open.
       const saved = await loadReview(reviewKey(mode, wholeExam));
       if (!page.isConnected) return;
+      if (resume && (!saved || !canStudy())) return showGrades();
       const round = startReview(wholeExam ? examEntries() : entries, mode, saved);
-      if (!saved || (round.done && !round.unresolved && (round.left || requestedNextPass))) {
+      // A card can cross a batch boundary, keeping missed letters, but never starts a new pass.
+      const advance = round.left ? (resume || !round.unresolved) : (newPass && !round.unresolved);
+      if (!saved || (round.done && advance)) {
         const next = saved ? round.next() : round;
         await saveReview(next);
         if (page.isConnected) nextQuestion(mode, next);
       } else if (round.done) reviewResults(round);
       else nextQuestion(mode, round);
     } catch (error) {
-      if (page.isConnected) reviewError(error);
+      if (page.isConnected) {
+        if (resume) page.hidden = true;
+        reviewError(error);
+      }
     } finally {
       page.removeAttribute("aria-busy");
     }
