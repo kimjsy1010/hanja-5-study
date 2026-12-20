@@ -213,6 +213,86 @@ button:disabled { cursor: default; }
 .grade-mastery { font-size: clamp(.875rem, 1.35vw, 1.05rem); color: var(--ink); }
 .grade-mastery b { color: var(--blue); font-size: 1.15em; font-variant-numeric: tabular-nums; }
 .grade-meter { margin-top: 3px; height: 6px; }
+.grade-reviews {
+  display: grid;
+  margin-top: 4px;
+  gap: 5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
+.grade-grid:has(.has-reviews) .grade-choice { align-content: start; }
+.grade-done.has-reviews .grade-scope, .grade-done.has-reviews .grade-meter { display: none; }
+.grade-done.has-reviews .grade-mastery { color: var(--muted); }
+.grade-done.has-reviews .grade-reward { margin-top: 0; }
+.grade-done.has-reviews .grade-reviews { margin-top: 5px; }
+.grade-review {
+  display: grid;
+  gap: 2px;
+  padding-top: 5px;
+  border-top: 1px solid #bdd8d1;
+}
+.review-context { color: var(--muted); font-weight: 600; font-size: .89rem; word-break: keep-all; }
+.review-counts {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0 5px;
+  font-weight: 700;
+  font-size: clamp(.92rem, 1.56vw, 1.08rem);
+  color: var(--ink);
+}
+.review-counts > span { white-space: nowrap; }
+.review-counts b { color: var(--green); }
+.review-unavailable { font-size: .85rem; font-weight: 700; }
+.review-unavailable { color: #904323; }
+.review-multiple { gap: 2px; }
+.review-group { border-top: 1px solid #bdd8d1; padding-top: 3px; font-weight: 700; color: var(--green); font-size: .88rem; }
+.review-multiple .grade-review { display: flex; flex-wrap: wrap; align-items: baseline; padding: 0; border: 0; gap: 3px; }
+.review-multiple .review-counts { flex: 1 0 auto; gap: 3px; flex-wrap: nowrap; }
+.review-multiple .review-context, .review-multiple .review-counts { font-size: clamp(.8rem,1.35vw,1rem); letter-spacing: -.03em; }
+.review-multiple .review-context { min-width: 46%; }
+@media (min-width: 760px) and (max-height: 880px) {
+  .grade-picker:has(.review-multiple) .grade-intro { background: none; color: var(--ink); padding: 0; }
+  .grade-picker:has(.review-multiple) .grade-intro h1 { font-size: 1.65rem; }
+  .grade-grid:has(.review-multiple) .grade-choice { padding-inline: 8px; }
+  .review-multiple { gap: 1px; }
+}
+@media (min-width: 760px) and (max-height: 735px) {
+  .grade-grid:has(.review-multiple) .grade-choice { padding-inline: 5px; }
+  .grade-picker:has(.review-multiple) .grade-intro h1 { font-size: 1.35rem; }
+  .review-multiple .review-context { min-width: 0; }
+  .review-multiple .review-context, .review-multiple .review-counts { font-size: .78rem; letter-spacing: -.05em; }
+  .review-multiple .review-counts b { white-space: nowrap; }
+}
+@media (min-width: 760px) and (max-height: 880px) {
+  .grade-picker:has(.has-reviews) { gap: 8px; }
+  .grade-picker:has(.has-reviews) .grade-wallet { padding-block: 8px; row-gap: 4px; }
+  .grade-picker:has(.has-reviews) .grade-intro { padding-block: 7px; }
+  .grade-picker:has(.review-multiple) .grade-intro { padding-block: 0; }
+  body:has(.review-multiple) .cloud-panel { padding-block: 3px; margin-top: 6px; }
+  .cloud-panel + .app-shell:has(.review-multiple) { margin-top: 6px; }
+  .grade-picker:has(.review-multiple) .wallet-tile { padding-block: 4px; }
+  .grade-grid:has(.has-reviews) .grade-choice { padding-block: 8px; gap: 1px; line-height: 1.35; }
+  .grade-grid:has(.has-reviews) .grade-reward { margin-top: 1px; line-height: 1.28; }
+  .grade-grid:has(.has-reviews) { row-gap: 10px; }
+  .grade-reviews { line-height: 1.25; }
+  .grade-reviews { margin-top: 2px; }
+  .grade-review { gap: 0; padding-top: 3px; }
+}
+@media (min-width: 760px) and (max-height: 735px) {
+  .grade-grid:has(.has-reviews) .grade-choice { padding-block: 5px; }
+  .grade-picker:has(.has-reviews) .grade-intro { padding-block: 0; }
+  .grade-picker:has(.has-reviews) { gap: 6px; }
+  body:has(.grade-picker .has-reviews) .header-inner { min-height: 56px; }
+  body:has(.grade-picker .has-reviews) .cloud-panel { margin-top: 6px; padding-block: 3px; }
+  .cloud-panel + .app-shell:has(.grade-picker .has-reviews) { margin-top: 6px; }
+  .grade-done.has-reviews .grade-reviews { margin-top: 2px; }
+  .grade-reviews { line-height: 1.25; }
+}
+@media (max-width: 930px) {
+  .review-counts, .review-context { font-size: .83rem; }
+}
 .grade-reward { margin-top: 5px; color: var(--green); font-size: clamp(.875rem, 1.35vw, 1rem); word-break: keep-all; }
 .grade-reward b { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .grade-sources { justify-self: end; font-size: .85rem; color: var(--muted); }

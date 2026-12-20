@@ -180,6 +180,15 @@ function connectDocuments(onChange, {withWithdrawals = false, withProfiles = fal
     return doc(db, profileRoot(profile), uid, "reviews", key);
   }
 
+  function watchReview(key, receive, onError) {
+    const owner = uid, id = profile, current = generation;
+    const active = () => current === generation && profile === id && auth.currentUser?.uid === owner;
+    return onSnapshot(reviewRef(key), {includeMetadataChanges:true}, snapshot => {
+      if (!active() || snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
+      receive(snapshot.data() ?? null);
+    }, () => { if (active()) onError(); });
+  }
+
   async function loadReview(key) {
     const owner = uid, id = profile, current = generation;
     const snapshot = await getDocFromServer(reviewRef(key));
@@ -327,6 +336,7 @@ function connectDocuments(onChange, {withWithdrawals = false, withProfiles = fal
     withdraw,
     getWithdrawalHistory,
     loadReview,
+    watchReview,
     saveReview,
     selectLevels(targets) {
       levels = targets;

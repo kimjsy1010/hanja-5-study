@@ -204,7 +204,8 @@
       updateProfileCards();
     } else if (view === "grades") {
       updateWallet(total);
-      for (const [candidate, {known, done, locked}] of gradeStates()) {
+      const states = gradeStates();
+      for (const [candidate, {known, done, locked}] of states) {
         const card = app.querySelector(`[data-grade="${candidate.id}"]`);
         const showLock = locked && known !== null;
         card.disabled = locked || known === null;
@@ -219,6 +220,7 @@
         card.querySelector("[data-grade-mastery]").textContent = known ?? "—";
         card.querySelector("progress").value = known ?? 0;
       }
+      syncCardReviews(states);
     }
   }
 
@@ -487,6 +489,107 @@
     else status.textContent = "Google로 로그인하면 출금 내역을 볼 수 있어요.";
   }
 
+  // A saved pass belongs to a single learner, scope and direction. Keep its
+  // summary across views so returning to the grid doesn't restart every listener.
+  const cardReviews = new Map();
+
+  function clearCardReviews() {
+    for (const item of cardReviews.values()) item.stop?.();
+    cardReviews.clear();
+  }
+
+  function renderCardReviews(candidate) {
+    if (view !== "grades") return;
+    const card = app.querySelector(`[data-grade="${candidate.id}"]`);
+    const list = card.querySelector(".grade-reviews");
+    const rows = [];
+    const saved = [...cardReviews.values()].filter(item => item.grade === candidate);
+    const records = saved.filter(item => item.summary).sort((a,b) => Number(b.all) - Number(a.all));
+    const compact = records.length > 2;
+    let previousScope;
+    for (const item of records) {
+      const {pass, covered, scope, retrying, finished} = item.summary;
+      const row = node("span", "grade-review");
+      row.dataset.reviewKey = item.key;
+      const direction = modes[item.mode].name;
+      const range = item.all ? "전체" : "신출";
+      const count = formatCount(covered);
+      const total = formatCount(scope);
+      if (compact && previousScope !== item.all) {
+        rows.push(node("span", "review-group", range + " " + total + "자"));
+        previousScope = item.all;
+      }
+      const prefix = candidate === grades[0] || compact ? "" : range + " · ";
+      const heading = node("span", "review-context", prefix + (compact ? direction.replaceAll(" ", "") : direction));
+      const counts = node("span", "review-counts");
+      const status = retrying ? "회차 오답" : finished ? "회 완료" : "회차";
+      const passLabel = compact ? pass + "회" + (retrying ? " 오답" : finished ? "✓" : "") : pass + status;
+      counts.append(node("b", "", passLabel),
+        node("span", "", compact ? count + "자" : `${count} / ${total}자`));
+      row.setAttribute("aria-label", `${range} ${direction} 복습 ${pass}${status}, ${total}자 중 ${count}자`);
+      row.append(heading, counts);
+      rows.push(row);
+    }
+    if (saved.some(item => item.error)) rows.push(node("span", "review-unavailable", "복습 진도 확인 필요"));
+    list.classList.toggle("review-multiple", compact);
+    list.replaceChildren(...rows);
+    list.hidden = !rows.length;
+    card.classList.toggle("has-reviews", rows.length > 0);
+    const mastered = card.classList.contains("grade-done") && rows.length > 0;
+    const masteryLine = card.querySelector(".grade-mastery");
+    masteryLine.firstChild.textContent = mastered ? "신출 " : "익힌 한자 ";
+    masteryLine.lastChild.textContent = mastered ? "자 모두 익힘" : " / " + candidate.entries.length;
+  }
+
+  function syncCardReviews(states) {
+    const wanted = new Set();
+    for (const [candidate, {locked, known}] of states) {
+      if (locked || known === null || (account.uid && account.phase !== "ready")) continue;
+      const saved = progressFor(candidate.group);
+      const finished = Object.keys(modes).filter(mode =>
+        candidate.entries.every(({id}) => streak(saved, mode, id) === goal));
+      for (const all of candidate === grades[0] ? [false] : [true, false]) {
+        for (const mode of finished) {
+          const key = reviewKey(mode, all, candidate);
+          wanted.add(key);
+          if (cardReviews.has(key)) continue;
+          const item = {key, grade:candidate, all, mode};
+          cardReviews.set(key, item);
+          const receive = (state, error = false) => {
+            if (cardReviews.get(key) !== item) return;
+            item.error = error;
+            item.summary = null;
+            if (state) {
+              try {
+                const pool = all ? examEntries(candidate) : candidate.entries;
+                const round = startReview(pool, mode, state);
+                item.summary = {
+                  pass:round.pass, covered:round.covered, scope:round.scope,
+                  retrying:round.retry && !round.done, finished:!round.left,
+                };
+              } catch { item.error = true; }
+            }
+            renderCardReviews(candidate);
+          };
+          if (account.uid) {
+            item.stop = cloud.watchReview(key, receive, () => receive(null, true));
+          } else {
+            item.refresh = () => {
+              try { receive(loadReview(key)); } catch { receive(null, true); }
+            };
+            item.refresh();
+          }
+        }
+      }
+    }
+    for (const [key, item] of cardReviews) {
+      if (wanted.has(key)) continue;
+      item.stop?.();
+      cardReviews.delete(key);
+    }
+    for (const candidate of grades) renderCardReviews(candidate);
+  }
+
   function showGrades(moveFocus = true) {
     if (account.uid && account.profile === null) {
       showProfiles();
@@ -553,7 +656,9 @@
       const reward = node("span", "grade-reward");
       const {rate, bonus} = rewardPlan[candidate.label];
       reward.append("단계당 ", node("b", "", won(rate)), " · 완료 ", node("b", "", "+" + won(bonus)));
-      choice.append(title, node("span", "grade-scope", scope), status, requirement, meter, reward);
+      const reviews = node("span", "grade-reviews");
+      reviews.hidden = true;
+      choice.append(title, node("span", "grade-scope", scope), status, requirement, meter, reward, reviews);
       grid.append(choice);
     }
     const sources = node("a", "grade-sources", "자료 출처");
@@ -743,12 +848,12 @@
     focus(heading);
   }
 
-  function examEntries() {
-    return grades.slice(0, grades.indexOf(grade) + 1).flatMap(item => item.entries);
+  function examEntries(candidate = grade) {
+    return grades.slice(0, grades.indexOf(candidate) + 1).flatMap(item => item.entries);
   }
 
-  function reviewKey(mode, all) {
-    return grade.id + (all ? "-all-" : "-grade-") + mode;
+  function reviewKey(mode, all, candidate = grade) {
+    return candidate.id + (all ? "-all-" : "-grade-") + mode;
   }
 
   function loadReview(key) {
@@ -764,6 +869,7 @@
       const previous = JSON.parse(localStorage.getItem(localKey) ?? "null");
       if ((previous?.revision ?? 0) !== round.state.revision - 1) throw new Error("review-changed");
       localStorage.setItem(localKey, JSON.stringify(round.state));
+      cardReviews.get(key)?.refresh?.();
     };
     if (navigator.locks && location.protocol !== "file:") return navigator.locks.request(localKey, write);
     write();
@@ -1089,6 +1195,11 @@
     options[Number(event.key) - 1].click();
   });
   window.addEventListener("storage", event => {
+    if (!account.uid && (event.key === null || event.key.startsWith("hanja-review-v1-"))) {
+      for (const [key, item] of cardReviews) {
+        if (!event.key || event.key === "hanja-review-v1-" + key) item.refresh?.();
+      }
+    }
     const relevant = progressGroups.filter(candidate => event.key === candidate.key || event.key === null);
     if (!relevant.length) return;
     relevant.forEach(refreshGuest);
@@ -1126,6 +1237,7 @@
 
   function onAccountChange(next) {
     const switched = account.uid !== next.uid || account.profile !== next.profile;
+    if (switched || (next.uid && next.phase !== "ready")) clearCardReviews();
     if (switched) {
       withdrawalMessage = "";
       app.querySelector("dialog[open]")?.close();
@@ -1195,7 +1307,7 @@
   showGrades(false);
   if (usesCloud) {
     updateCloudPanel();
-    import("./firebase-sync.js?v=review-passes-1").then(({connectDashboard}) => {
+    import("./firebase-sync.js?v=review-cards-1").then(({connectDashboard}) => {
       cloud = connectDashboard(progressGroups, onAccountChange, {withProfiles:true});
       updateCloudPanel();
       updateHeader();
