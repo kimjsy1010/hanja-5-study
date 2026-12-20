@@ -21,12 +21,26 @@ const withdrawalPageSize = 20;
 
 const defaultNames = {primary: "첫째", second: "둘째"};
 
+const pinWindow = 5 * 60 * 1000;
+const hex = bytes => Array.from(bytes, n => n.toString(16).padStart(2, "0")).join("");
+const randomHex = size => hex(crypto.getRandomValues(new Uint8Array(size)));
+
+async function pinVerifier(pin, salt) {
+  if (!/^[0-9]{4}$/.test(pin)) throw new Error("invalid-pin");
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey("raw", encoder.encode(pin), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({
+    name:"PBKDF2", salt:encoder.encode("hanja-manager-v1/" + salt), iterations:600000, hash:"SHA-256",
+  }, key, 256);
+  return hex(new Uint8Array(bits));
+}
+
 function connectDocuments(onChange, {withWithdrawals = false, withProfiles = false} = {}) {
   const originalIds = withProfiles ? Object.keys(defaultNames) : ["primary"];
   let profiles = originalIds;
   const emptyFamily = {revision:0, extra:{}, archived:[]};
   let family = emptyFamily;
-  let adminUntil = 0;
+  let admin = null;
   const learnerWatches = new Map();
   let profile = withProfiles ? null : "primary";
   let names = defaultNames;
@@ -179,7 +193,7 @@ function connectDocuments(onChange, {withWithdrawals = false, withProfiles = fal
     for (const id of savedLevels.keys()) detachLearner(id);
     profiles = originalIds;
     family = emptyFamily;
-    adminUntil = 0;
+    admin = null;
     uid = user?.uid ?? null;
     profile = withProfiles ? null : "primary";
     names = defaultNames;
@@ -353,6 +367,76 @@ function connectDocuments(onChange, {withWithdrawals = false, withProfiles = fal
     };
   }
 
+  function pinRef(session, key) {
+    return doc(db, "studyProgress", session.uid, "managerPin", key);
+  }
+
+  function checkManager(session, unlocked = false) {
+    if (!session || admin !== session || uid !== session.uid || profile !== null ||
+        phase !== "ready" || auth.currentUser?.uid !== uid || Date.now() >= session.expires ||
+        (unlocked && !session.token)) throw new Error("verify-parent");
+  }
+
+  function permit(transaction, session, token = session.token) {
+    transaction.set(pinRef(session, "permit"), {ticket:token + ":" + randomHex(16), at:serverTimestamp()});
+  }
+
+  async function writePin(session, pin, first) {
+    const salt = randomHex(16);
+    const verifier = await pinVerifier(pin, salt);
+    const status = pinRef(session, "status");
+    await runTransaction(db, async transaction => {
+      const prior = (await transaction.get(status)).data();
+      checkManager(session, !first);
+      if (first ? !!prior : prior?.salt !== session.salt) throw new Error("pin-changed");
+      if (!first) permit(transaction, session);
+      transaction.set(pinRef(session, "vault"), {verifier, salt});
+      transaction.set(status, {salt, tries:0, at:serverTimestamp()});
+    });
+    checkManager(session);
+    session.salt = salt;
+    return verifier;
+  }
+
+  async function unlockManager(pin, setup = false) {
+    const session = admin;
+    checkManager(session);
+    session.token = null;
+    if (setup !== !session.salt) throw new Error("pin-changed");
+    const candidate = setup ? await writePin(session, pin, true) : await pinVerifier(pin, session.salt);
+    const token = randomHex(32);
+    const status = pinRef(session, "status");
+    // A separate committed attempt is mandatory even when the PIN is wrong.
+    const tries = await runTransaction(db, async transaction => {
+      const before = (await transaction.get(status)).data();
+      checkManager(session);
+      if (before?.salt !== session.salt) throw new Error("pin-changed");
+      const count = before.tries < 5 ? before.tries + 1 : 1;
+      transaction.set(status, {salt:before.salt, tries:count, at:serverTimestamp()});
+      transaction.set(pinRef(session, "attempt"), {proof:candidate + token, at:serverTimestamp()});
+      return count;
+    }).catch(async error => {
+      if (error.code === "permission-denied" && (await getDocFromServer(status)).data()?.tries === 5) {
+        throw new Error("pin-locked");
+      }
+      throw error;
+    });
+    try {
+      await runTransaction(db, async transaction => {
+        checkManager(session);
+        permit(transaction, session, token);
+        transaction.set(status, {salt:session.salt, tries:0, at:serverTimestamp()});
+      });
+    } catch (error) {
+      checkManager(session);
+      if (error.code !== "permission-denied") throw error;
+      if (tries === 5) throw new Error("pin-locked");
+      throw Object.assign(new Error("wrong-pin"), {remaining:5 - tries});
+    }
+    checkManager(session);
+    session.token = token;
+  }
+
   onAuthStateChanged(auth, user => {
     authReady = true;
     return load(user);
@@ -370,33 +454,41 @@ function connectDocuments(onChange, {withWithdrawals = false, withProfiles = fal
           (id !== null && (!profiles.includes(id) || savedLevels.get(id)?.size !== levels.length))) {
         throw new Error("Choose an available profile.");
       }
-      adminUntil = 0;
+      admin = null;
       profile = id;
       publish(phase);
     },
     async verifyParent() {
       const user = auth.currentUser, current = generation;
       if (!withProfiles || !uid || user?.uid !== uid || profile || phase !== "ready") throw new Error("No family.");
-      adminUntil = 0;
+      admin = null;
       const provider = new GoogleAuthProvider();
       provider.setCustomParameters({prompt:"select_account"});
       const result = await reauthenticateWithPopup(user, provider);
       if (current !== generation || profile || result.user.uid !== uid) throw new Error("Account changed.");
-      adminUntil = Date.now() + 5 * 60 * 1000;
+      const session = {uid, expires:Date.now() + pinWindow, token:null};
+      const status = (await getDocFromServer(pinRef(session, "status"))).data();
+      if (current !== generation || profile || auth.currentUser?.uid !== uid) throw new Error("Account changed.");
+      session.salt = status?.salt;
+      admin = session;
+      return {setup:!status, expires:session.expires};
     },
-    closeManager() { adminUntil = 0; },
+    unlockManager,
+    async changePin(pin) {
+      const session = admin;
+      checkManager(session, true);
+      await writePin(session, pin, false);
+      admin = null;
+    },
+    closeManager() { admin = null; },
     async manageProfile(action, id, label, expected) {
-      const owner = uid, current = generation;
-      const check = () => {
-        if (!withProfiles || !owner || profile || phase !== "ready" || current !== generation ||
-            auth.currentUser?.uid !== owner || Date.now() >= adminUntil) throw new Error("verify-parent");
-      };
-      check();
+      const owner = uid, session = admin;
+      checkManager(session, true);
       if (action === "add") id = "child" + crypto.randomUUID().replaceAll("-", "");
       const familyDoc = familyRef(owner), namesDoc = namesRef(owner);
       await runTransaction(db, async transaction => {
         const [familySnap, originalSnap] = await Promise.all([transaction.get(familyDoc), transaction.get(namesDoc)]);
-        check();
+        checkManager(session, true);
         const before = familySnap.data() ?? emptyFamily;
         const original = originalSnap.data() ?? defaultNames;
         const all = {...original, ...before.extra};
@@ -414,6 +506,7 @@ function connectDocuments(onChange, {withWithdrawals = false, withProfiles = fal
           if (originalIds.includes(id)) transaction.set(namesDoc, {...original, [id]:name});
           else next.extra[id] = name;
         } else throw new Error("family-changed");
+        permit(transaction, session);
         transaction.set(familyDoc, next);
       });
       return id;

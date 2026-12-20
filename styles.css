@@ -150,6 +150,37 @@ button:disabled { cursor: default; }
   .profile-grid:has(.profile-card:nth-child(3)) { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 16px; }
   .profile-grid:has(.profile-card:nth-child(3)) .profile-name { font-size: 1.85rem; }
 }
+dialog.pin-gate {
+  width: min(396px, 94vw);
+  padding: clamp(14px, 3vh, 24px);
+  text-align: center;
+  max-height: 96dvh;
+}
+.pin-gate h2 { font-size: 1.55rem; }
+.pin-hint { font-size: .97rem; color: var(--muted); word-break: keep-all; }
+.pin-dots { display: flex; justify-content: center; gap: 19px; margin: 18px 0 9px; }
+.pin-dots span { border: 2px solid #7998a7; border-radius: 50%; width: 17px; height: 17px; }
+.pin-dots .filled { background: var(--blue); border-color: var(--blue); }
+.pin-message { min-height: 1.6em; font-size: .9rem; color: #913420; word-break: keep-all; }
+.pin-pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: clamp(6px, 1.5vh, 12px); margin-top: 10px; }
+.pin-pad button {
+  border: 1px solid #d8e4eb;
+  border-radius: 13px;
+  color: var(--blue);
+  background: #edf5fa;
+  font-size: 1.65rem;
+  font-weight: 700;
+  min-height: clamp(46px, 10vh, 70px);
+  touch-action: manipulation;
+}
+.pin-pad .pin-action { font-size: 1rem; background: white; }
+.pin-pad button:active { color: white; background: var(--blue); }
+@media (max-height: 460px) {
+  dialog.pin-gate { padding: 8px 16px; }
+  .pin-gate h2 { font-size: 1.15rem; }
+  .pin-dots, .pin-pad { margin-block: 5px; }
+  .pin-pad button { min-height: 41px; font-size: 1.25rem; }
+}
 dialog.family-manager { width: min(640px, 94vw); max-height: 90dvh; padding: clamp(16px, 3vw, 28px); }
 .family-manager .profile-tools { flex-wrap: wrap; }
 .family-manager h2 { font-size: 1.65rem; }

@@ -249,8 +249,9 @@
     trigger.disabled = true;
     trigger.textContent = "계정 확인 중…";
     cloudMessage.hidden = true;
+    let gate;
     try {
-      await cloud.verifyParent();
+      gate = await cloud.verifyParent();
     } catch (error) {
       if (!trigger.isConnected) return;
       cloudMessage.hidden = false;
@@ -263,21 +264,132 @@
       trigger.textContent = "자녀 관리";
     }
     if (!trigger.isConnected || account.profile !== null) return;
-    const dialog = node("dialog", "withdraw-dialog profile-editor family-manager");
-    dialog.setAttribute("aria-labelledby", "family-title");
+    const dialog = node("dialog", "withdraw-dialog profile-editor");
     const title = node("h2", "", "자녀 관리");
     title.id = "family-title";
     const toolbar = node("div", "profile-tools");
     const close = button("닫기", "quiet", () => dialog.close());
-    toolbar.append(title, close);
+    const toolbarActions = node("div", "family-actions");
+    toolbarActions.append(button("PIN 변경", "quiet", () => showPin(true)), close);
+    toolbar.append(title, toolbarActions);
     const body = node("div", "family-body");
     const status = node("p", "family-status");
     status.setAttribute("role", "status");
-    dialog.append(toolbar, body, status);
     let saving = false;
     let editing = false;
+    function lock(message) {
+      if (!dialog.open) return;
+      dialog.close();
+      cloudMessage.textContent = message;
+      cloudMessage.hidden = false;
+    }
+
+    function showPin(change) {
+      if (saving) return;
+      dialog.classList.remove("family-manager");
+      dialog.classList.add("pin-gate");
+      dialog.setAttribute("aria-labelledby", "pin-title");
+      const heading = node("h2");
+      heading.id = "pin-title";
+      const hint = node("p", "pin-hint");
+      const dots = node("div", "pin-dots");
+      dots.setAttribute("role", "img");
+      const notice = node("p", "pin-message");
+      notice.setAttribute("role", "status");
+      const pad = node("div", "pin-pad");
+      let step = change ? "current" : gate.setup ? "setup" : "unlock";
+      let digits = "", first = "";
+      const labels = {
+        setup:["관리자 PIN 설정", "이 계정에서 사용할 숫자 4자리를 정해 주세요."],
+        unlock:["관리자 PIN 입력", "자녀 관리를 열려면 숫자 4자리를 입력해 주세요."],
+        current:["현재 PIN 확인", "지금 쓰는 관리자 PIN을 입력해 주세요."],
+        new:["새 PIN 설정", "새로 사용할 숫자 4자리를 정해 주세요."],
+        repeat:["한 번 더 입력", "방금 입력한 숫자 4자리를 다시 눌러 주세요."],
+      };
+      function refresh(message = "") {
+        [heading.textContent, hint.textContent] = labels[step];
+        dots.setAttribute("aria-label", "4자리 중 " + digits.length + "자리 입력");
+        dots.replaceChildren(...Array.from({length:4}, (_, i) => node("span", i < digits.length ? "filled" : "")));
+        notice.textContent = message;
+        for (const key of pad.children) key.disabled = saving;
+        // Disabling a tapped key during verification moves keyboard focus to the page.
+        if (!saving && dialog.open && !dialog.contains(document.activeElement)) focus(heading);
+      }
+      async function enter(key) {
+        if (saving || !dialog.open || !pad.isConnected) return;
+        if (key === "지우기") digits = digits.slice(0, -1);
+        else digits += key;
+        if (digits.length !== 4) return refresh();
+        const value = digits;
+        digits = "";
+        if (step === "setup" || step === "new") {
+          first = value;
+          step = "repeat";
+          return refresh();
+        }
+        if (step === "repeat" && value !== first) {
+          first = "";
+          step = change ? "new" : "setup";
+          return refresh("두 번호가 달라요. 다시 정해 주세요.");
+        }
+        saving = true;
+        first = "";
+        refresh("확인 중…");
+        try {
+          if (change && step === "repeat") {
+            await cloud.changePin(value);
+            if (dialog.open) lock("관리자 PIN을 변경했어요. 새 PIN으로 다시 열어 주세요.");
+            return;
+          }
+          await cloud.unlockManager(value, step === "repeat");
+          if (!dialog.open) return;
+          if (step === "current") {
+            step = "new";
+            return;
+          }
+          dialog.onkeydown = null;
+          dialog.classList.remove("pin-gate");
+          dialog.classList.add("family-manager");
+          dialog.setAttribute("aria-labelledby", "family-title");
+          dialog.replaceChildren(toolbar, body, status);
+          if (gate.setup) status.textContent = "관리자 PIN을 설정했어요.";
+          saving = false;
+          render();
+          close.focus();
+        } catch (error) {
+          if (!dialog.open) return;
+          if (error.message === "wrong-pin") {
+            saving = false;
+            refresh("번호가 맞지 않아요. " + error.remaining + "번 더 입력할 수 있어요.");
+          } else if (error.message === "pin-locked") {
+            lock("PIN 입력이 잠겼어요. 다섯 번째 오류로부터 5분 후 다시 시도해 주세요.");
+          } else if (error.message === "pin-changed") {
+            lock("다른 기기에서 PIN을 설정하거나 바꿨어요. 자녀 관리를 다시 열어 주세요.");
+          } else {
+            lock("PIN을 확인하지 못했어요. 연결을 확인하고 자녀 관리를 다시 열어 주세요.");
+          }
+        } finally {
+          saving = false;
+          if (dialog.open && pad.isConnected && step === "new") refresh();
+        }
+      }
+      for (const key of ["1","2","3","4","5","6","7","8","9","취소","0","지우기"]) {
+        pad.append(button(key, key.length > 1 ? "pin-action" : "", () =>
+          key === "취소" ? dialog.close() : enter(key)));
+      }
+      dialog.onkeydown = event => {
+        if (event.altKey || event.metaKey || event.ctrlKey || event.repeat) return;
+        if (/^[0-9]$/.test(event.key) || event.key === "Backspace") {
+          event.preventDefault();
+          enter(event.key === "Backspace" ? "지우기" : event.key);
+        }
+      };
+      dialog.replaceChildren(heading, hint, dots, notice, pad);
+      refresh();
+      focus(heading);
+    }
     function render() {
-      if (saving || editing || !dialog.open) return;
+      if (saving || editing || !dialog.open || dialog.classList.contains("pin-gate")) return;
       if (account.phase !== "ready") return dialog.close();
       const active = node("div", "family-list");
       const archived = node("div", "family-list");
@@ -372,14 +484,23 @@
       if (entry) input.select();
     }
     dialog.addEventListener("cancel", e => { if (saving) e.preventDefault(); });
+    const hide = () => { if (document.hidden) dialog.close(); };
+    const expire = () => lock("관리 시간이 끝났어요. 자녀 관리를 다시 열어 주세요.");
+    const timeout = setTimeout(expire, Math.max(0, gate.expires - Date.now()));
+    document.addEventListener("visibilitychange", hide);
+    window.addEventListener("pagehide", expire);
     dialog.addEventListener("close", () => {
+      clearTimeout(timeout);
+      document.removeEventListener("visibilitychange", hide);
+      window.removeEventListener("pagehide", expire);
+      dialog.onkeydown = null;
       cloud.closeManager();
       dialog.remove();
     });
     dialog.addEventListener("family-update", render);
     app.append(dialog);
+    showPin(false);
     dialog.showModal();
-    render();
   }
 
   function profileCard(id) {
@@ -1417,7 +1538,7 @@
   showGrades(false);
   if (usesCloud) {
     updateCloudPanel();
-    import("./firebase-sync.js?v=family-1").then(({connectDashboard}) => {
+    import("./firebase-sync.js?v=manager-pin-1").then(({connectDashboard}) => {
       cloud = connectDashboard(progressGroups, onAccountChange, {withProfiles:true});
       updateCloudPanel();
       updateHeader();
