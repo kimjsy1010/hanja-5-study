@@ -1,5 +1,5 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
-import { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut }
+import { getAuth, GoogleAuthProvider, onAuthStateChanged, reauthenticateWithPopup, signInWithPopup, signOut }
   from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
 import { collection, doc, getDocFromServer, getDocsFromServer, getFirestore, limit, onSnapshot,
   orderBy, query, runTransaction, serverTimestamp, startAfter }
@@ -22,7 +22,12 @@ const withdrawalPageSize = 20;
 const defaultNames = {primary: "첫째", second: "둘째"};
 
 function connectDocuments(onChange, {withWithdrawals = false, withProfiles = false} = {}) {
-  const profiles = withProfiles ? Object.keys(defaultNames) : ["primary"];
+  const originalIds = withProfiles ? Object.keys(defaultNames) : ["primary"];
+  let profiles = originalIds;
+  const emptyFamily = {revision:0, extra:{}, archived:[]};
+  let family = emptyFamily;
+  let adminUntil = 0;
+  const learnerWatches = new Map();
   let profile = withProfiles ? null : "primary";
   let names = defaultNames;
   let levels = [];
@@ -34,21 +39,24 @@ function connectDocuments(onChange, {withWithdrawals = false, withProfiles = fal
   let generation = 0;
   const wallets = new Map();
 
-  function profileRoot(id) {
-    if (id === "primary") return "studyProgress";
-    if (id === "second") return "studyProgressSecond";
+  function learnerPath(owner, id) {
+    if (id === "primary") return ["studyProgress", owner];
+    if (id === "second") return ["studyProgressSecond", owner];
+    if (/^child[0-9a-f]{32}$/.test(id)) return ["studyProgress", owner, "children", id];
     throw new Error("Choose a learner first.");
   }
 
   function referenceFor(owner, target, id) {
-    const root = profileRoot(id);
-    return target.legacy
-      ? doc(db, root, owner)
-      : doc(db, root, owner, "levels", target.id);
+    const root = learnerPath(owner, id);
+    return target.legacy ? doc(db, ...root) : doc(db, ...root, "levels", target.id);
   }
 
   function withdrawalPath(owner, id) {
-    return [profileRoot(id), owner, "rewards", "withdrawals"];
+    return [...learnerPath(owner, id), "rewards", "withdrawals"];
+  }
+
+  function familyRef(owner) {
+    return doc(db, "studyProgress", owner, "settings", "family");
   }
 
   function namesRef(owner) {
@@ -84,9 +92,12 @@ function connectDocuments(onChange, {withWithdrawals = false, withProfiles = fal
     if (withWithdrawals) state.withdrawals = wallets.get(profile);
     if (withProfiles && uid) {
       state.profile = profile;
-      state.names = names;
+      state.names = {...names, ...family.extra};
+      state.archived = family.archived;
+      state.familyRevision = family.revision;
       if (!profile && phase === "ready") {
-        state.profiles = profiles.map(id => ({id, progressByLevel: progressFor(id)}));
+        state.profiles = profiles.filter(id => savedLevels.get(id)?.size === levels.length)
+          .map(id => ({id, progressByLevel: progressFor(id)}));
       }
     }
     onChange(state);
@@ -94,13 +105,15 @@ function connectDocuments(onChange, {withWithdrawals = false, withProfiles = fal
 
   function accept(id, target, saved, current) {
     const byLevel = savedLevels.get(id);
-    if (current !== generation || saved.revision <= (byLevel.get(target.id)?.revision ?? -1)) return;
+    if (current !== generation || !byLevel || saved.revision <= (byLevel.get(target.id)?.revision ?? -1)) return;
     byLevel.set(target.id, saved);
     if (phase === "ready" && (!profile || profile === id)) publish("ready");
   }
 
   function watchWallet(owner, id, current) {
+    const active = savedLevels.get(id);
     const setWallet = next => {
+      if (savedLevels.get(id) !== active) return;
       const previous = wallets.get(id);
       if (current !== generation || (previous?.status === next.status && previous.total === next.total)) return;
       if (next.status === "ready" && next.total < previous?.total) return;
@@ -117,13 +130,56 @@ function connectDocuments(onChange, {withWithdrawals = false, withProfiles = fal
     }, () => setWallet({status: "error"}));
   }
 
+  function detachLearner(id) {
+    for (const stop of learnerWatches.get(id) ?? []) stop();
+    learnerWatches.delete(id);
+    savedLevels.delete(id);
+    wallets.delete(id);
+  }
+
+  async function attachLearner(id, owner, current) {
+    const saved = new Map();
+    savedLevels.set(id, saved);
+    const active = () => current === generation && savedLevels.get(id) === saved;
+    const records = await Promise.all(levels.map(async target => {
+      const ref = referenceFor(owner, target, id);
+      return {target, ref, value: readDocument(await getDocFromServer(ref), target)};
+    }));
+    if (!active()) return;
+    const stops = [];
+    learnerWatches.set(id, stops);
+    for (const {target, ref, value} of records) {
+      saved.set(target.id, value);
+      stops.push(onSnapshot(ref, snapshot => {
+        if (active() && !snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites) {
+          accept(id, target, readDocument(snapshot, target), current);
+        }
+      }, () => { if (active()) publish("error"); }));
+    }
+    if (withWithdrawals) stops.push(watchWallet(owner, id, current));
+  }
+
+  // Keep other children's sessions alive when a sibling is added or archived.
+  async function applyFamily(next, owner, current) {
+    if (current !== generation || next.revision < family.revision) return;
+    family = next;
+    profiles = [...originalIds, ...Object.keys(next.extra).sort()]
+      .filter(id => !next.archived.includes(id));
+    for (const id of savedLevels.keys()) if (!profiles.includes(id)) detachLearner(id);
+    if (profile && !profiles.includes(profile)) profile = null;
+    if (phase === "ready") publish(phase);
+    await Promise.all(profiles.filter(id => !savedLevels.has(id)).map(id => attachLearner(id, owner, current)));
+    if (current === generation && phase === "ready" && !profile) publish(phase);
+  }
+
   async function load(user) {
     const current = ++generation;
     for (const unwatch of watches) unwatch();
     watches = [];
-    savedLevels.clear();
-    wallets.clear();
-    for (const id of profiles) savedLevels.set(id, new Map());
+    for (const id of savedLevels.keys()) detachLearner(id);
+    profiles = originalIds;
+    family = emptyFamily;
+    adminUntil = 0;
     uid = user?.uid ?? null;
     profile = withProfiles ? null : "primary";
     names = defaultNames;
@@ -139,28 +195,24 @@ function connectDocuments(onChange, {withWithdrawals = false, withProfiles = fal
     publish("loading");
     const owner = uid;
     try {
-      const reads = profiles.flatMap(id => levels.map(async target => {
-        const reference = referenceFor(owner, target, id);
-        const saved = readDocument(await getDocFromServer(reference), target);
-        return {id, target, reference, saved};
-      }));
-      const [documents, nameSnapshot] = await Promise.all([
-        Promise.all(reads), withProfiles ? getDocFromServer(namesRef(owner)) : null,
-      ]);
-      if (current !== generation) return;
-      names = nameSnapshot?.data() ?? defaultNames;
-      for (const {id, target, saved} of documents) accept(id, target, saved, current);
-      watches = documents.map(({id, target, reference}) => onSnapshot(reference, snapshot => {
-        if (!snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites) {
-          accept(id, target, readDocument(snapshot, target), current);
-        }
-      }, () => {
-        if (current === generation) publish("error");
-      }));
-      if (withWithdrawals) {
-        for (const id of profiles) watches.push(watchWallet(owner, id, current));
-      }
+      let directory = emptyFamily;
       if (withProfiles) {
+        const [existing, roster] = await Promise.all([
+          getDocFromServer(namesRef(owner)), getDocFromServer(familyRef(owner)),
+        ]);
+        if (current !== generation) return;
+        names = existing.data() ?? defaultNames;
+        directory = roster.data() ?? emptyFamily;
+      }
+      await applyFamily(directory, owner, current);
+      if (current !== generation) return;
+      if (withProfiles) {
+        const failed = () => { if (current === generation) publish("error"); };
+        watches.push(onSnapshot(familyRef(owner), {includeMetadataChanges:true}, snapshot => {
+          if (current !== generation || snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
+          const next = snapshot.data() ?? emptyFamily;
+          if (next.revision > family.revision) applyFamily(next, owner, current).catch(failed);
+        }, failed));
         watches.push(onSnapshot(namesRef(owner), {includeMetadataChanges:true}, snapshot => {
           if (current !== generation || snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
           names = snapshot.data() ?? defaultNames;
@@ -177,7 +229,7 @@ function connectDocuments(onChange, {withWithdrawals = false, withProfiles = fal
     if (!uid || !profile || phase !== "ready" || auth.currentUser?.uid !== uid) {
       throw new Error("No active review account.");
     }
-    return doc(db, profileRoot(profile), uid, "reviews", key);
+    return doc(db, ...learnerPath(uid, profile), "reviews", key);
   }
 
   function watchReview(key, receive, onError) {
@@ -315,23 +367,56 @@ function connectDocuments(onChange, {withWithdrawals = false, withProfiles = fal
     retry() { return load(auth.currentUser); },
     selectProfile(id) {
       if (!withProfiles || !uid || phase !== "ready" || auth.currentUser?.uid !== uid ||
-          (id !== null && !profiles.includes(id))) throw new Error("Choose an available profile.");
+          (id !== null && (!profiles.includes(id) || savedLevels.get(id)?.size !== levels.length))) {
+        throw new Error("Choose an available profile.");
+      }
+      adminUntil = 0;
       profile = id;
       publish(phase);
     },
-    async renameProfiles(next, original) {
-      const owner = uid;
-      const current = generation;
-      if (!withProfiles || !owner || phase !== "ready" || profile || auth.currentUser?.uid !== owner) {
-        throw new Error("No active family.");
-      }
-      const reference = namesRef(owner);
+    async verifyParent() {
+      const user = auth.currentUser, current = generation;
+      if (!withProfiles || !uid || user?.uid !== uid || profile || phase !== "ready") throw new Error("No family.");
+      adminUntil = 0;
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({prompt:"select_account"});
+      const result = await reauthenticateWithPopup(user, provider);
+      if (current !== generation || profile || result.user.uid !== uid) throw new Error("Account changed.");
+      adminUntil = Date.now() + 5 * 60 * 1000;
+    },
+    closeManager() { adminUntil = 0; },
+    async manageProfile(action, id, label, expected) {
+      const owner = uid, current = generation;
+      const check = () => {
+        if (!withProfiles || !owner || profile || phase !== "ready" || current !== generation ||
+            auth.currentUser?.uid !== owner || Date.now() >= adminUntil) throw new Error("verify-parent");
+      };
+      check();
+      if (action === "add") id = "child" + crypto.randomUUID().replaceAll("-", "");
+      const familyDoc = familyRef(owner), namesDoc = namesRef(owner);
       await runTransaction(db, async transaction => {
-        const previous = (await transaction.get(reference)).data() ?? defaultNames;
-        if (current !== generation || auth.currentUser?.uid !== owner) throw new Error("Study account changed.");
-        if (profiles.some(id => previous[id] !== original[id])) throw new Error("names-changed");
-        transaction.set(reference, next);
+        const [familySnap, originalSnap] = await Promise.all([transaction.get(familyDoc), transaction.get(namesDoc)]);
+        check();
+        const before = familySnap.data() ?? emptyFamily;
+        const original = originalSnap.data() ?? defaultNames;
+        const all = {...original, ...before.extra};
+        if (before.revision !== expected.familyRevision ||
+            originalIds.some(key => expected.names[key] !== original[key])) throw new Error("family-changed");
+        if ((action === "add") === Object.hasOwn(all, id)) throw new Error("family-changed");
+        const next = {revision:before.revision + 1, extra:{...before.extra}, archived:[...before.archived], changed:id};
+        if (action === "archive" && !before.archived.includes(id)) next.archived.push(id);
+        else if (action === "restore" && before.archived.includes(id)) {
+          next.archived = before.archived.filter(key => key !== id);
+        } else if (action === "add" || action === "rename") {
+          const name = label.trim().normalize("NFC");
+          if (!name || name.length > 12 || Object.entries(all).some(([key,value]) =>
+            key !== id && value.trim().normalize("NFC") === name)) throw new Error("invalid-name");
+          if (originalIds.includes(id)) transaction.set(namesDoc, {...original, [id]:name});
+          else next.extra[id] = name;
+        } else throw new Error("family-changed");
+        transaction.set(familyDoc, next);
       });
+      return id;
     },
     withdraw,
     getWithdrawalHistory,

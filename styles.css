@@ -142,6 +142,34 @@ button:disabled { cursor: default; }
 .profile-editor input { width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid #a0b7c4; color: var(--ink); font: inherit; font-size: 1.1rem; }
 .profile-editor .profile-error { color: #98392b; }
 .profile-error:empty { display: none; }
+.profile-card[data-learner^="child"]:nth-child(odd) { --accent: #985422; --sky: #fff0d9; --hill: #f1bc76; }
+.profile-card[data-learner^="child"]:nth-child(even) { --accent: #72538a; --sky: #f4eefa; --hill: #ccb5e1; }
+.profile-grid:has(.profile-card:nth-child(3)) .profile-banner { min-height: 88px; }
+.profile-grid:has(.profile-card:nth-child(3)) .profile-stats { padding-block: 12px; gap: 4px; }
+@media (min-width: 900px) {
+  .profile-grid:has(.profile-card:nth-child(3)) { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 16px; }
+  .profile-grid:has(.profile-card:nth-child(3)) .profile-name { font-size: 1.85rem; }
+}
+dialog.family-manager { width: min(640px, 94vw); max-height: 90dvh; padding: clamp(16px, 3vw, 28px); }
+.family-manager .profile-tools { flex-wrap: wrap; }
+.family-manager h2 { font-size: 1.65rem; }
+.family-manager h3 { margin: 0; font-size: 1.14rem; color: var(--blue); }
+.family-manager .primary { padding: 10px 16px; min-height: 46px; font-size: 1rem; }
+.family-body { margin-top: 18px; display: grid; gap: 12px; }
+.family-list { display: grid; gap: 8px; }
+.family-list:empty, .family-status:empty { display: none; }
+.family-item, .family-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.family-item { padding: 12px; justify-content: space-between; background: #f0f6f6; border-radius: 14px; }
+.family-item strong { font-size: 1.18rem; }
+.family-actions .quiet { font-size: .95rem; padding-inline: 11px; }
+.family-note { color: var(--muted); font-size: .94rem; word-break: keep-all; }
+.family-status { margin-top: 12px; color: var(--green); font-weight: 700; }
+@media (max-width: 480px) {
+  .family-actions .quiet { padding-inline: 8px; }
+  .family-manager .primary { padding-inline: 11px; }
+  .family-manager h3 { font-size: 1rem; }
+  .family-manager .profile-tools { gap: 6px; }
+}
 .grade-picker { display: grid; gap: clamp(12px, 2vh, 20px); }
 .grade-intro { padding: clamp(14px, 2.4vh, 26px) clamp(18px, 3vw, 34px); color: #fff; background: linear-gradient(120deg, #142a3a, #245269); border-radius: 18px; }
 .grade-intro { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; }

@@ -243,74 +243,179 @@
     element.focus();
   }
 
-  function editNames() {
-    const original = account.names;
-    const dialog = node("dialog", "withdraw-dialog profile-editor");
-    dialog.setAttribute("aria-labelledby", "names-title");
-    const form = node("form", "withdraw-form");
-    const title = node("h2", "", "프로필 이름 변경");
-    title.id = "names-title";
-    form.append(title, node("p", "", "이름을 바꿔도 각 프로필의 기록은 그대로예요."));
-    const fields = {};
-    for (const {id} of account.profiles) {
-      const input = node("input");
-      input.id = "name-" + id;
-      input.maxLength = 12;
-      input.required = true;
-      input.autocomplete = "off";
-      input.value = original[id];
-      fields[id] = input;
-      const label = node("label", "", id === "primary" ? "첫 번째 프로필 · 기존 기록" : "두 번째 프로필");
-      label.htmlFor = input.id;
-      form.append(label, input);
+  async function manageChildren(event) {
+    const trigger = event.currentTarget;
+    if (trigger.disabled || !cloud || account.phase !== "ready" || account.profile !== null) return;
+    trigger.disabled = true;
+    trigger.textContent = "계정 확인 중…";
+    cloudMessage.hidden = true;
+    try {
+      await cloud.verifyParent();
+    } catch (error) {
+      if (!trigger.isConnected) return;
+      cloudMessage.hidden = false;
+      cloudMessage.textContent = error.code === "auth/popup-blocked"
+        ? "Google 계정 확인을 위해 팝업을 허용해 주세요."
+        : "현재 로그인한 Google 계정을 다시 확인해야 자녀를 관리할 수 있어요.";
+      return;
+    } finally {
+      trigger.disabled = false;
+      trigger.textContent = "자녀 관리";
     }
-    const message = node("p", "profile-error");
-    message.setAttribute("role", "alert");
-    const controls = node("div", "withdraw-controls");
-    const cancel = button("취소", "quiet", () => dialog.close());
-    const save = node("button", "primary", "저장");
-    save.type = "submit";
-    controls.append(cancel, save);
-    form.append(message, controls);
-    form.addEventListener("submit", async event => {
-      event.preventDefault();
-      if (save.disabled) return;
-      const names = {primary: fields.primary.value.trim(), second: fields.second.value.trim()};
-      if (!names.primary || !names.second || names.primary === names.second) {
-        message.textContent = "서로 다른 이름을 입력해 주세요.";
-        return;
+    if (!trigger.isConnected || account.profile !== null) return;
+    const dialog = node("dialog", "withdraw-dialog profile-editor family-manager");
+    dialog.setAttribute("aria-labelledby", "family-title");
+    const title = node("h2", "", "자녀 관리");
+    title.id = "family-title";
+    const toolbar = node("div", "profile-tools");
+    const close = button("닫기", "quiet", () => dialog.close());
+    toolbar.append(title, close);
+    const body = node("div", "family-body");
+    const status = node("p", "family-status");
+    status.setAttribute("role", "status");
+    dialog.append(toolbar, body, status);
+    let saving = false;
+    let editing = false;
+    function render() {
+      if (saving || editing || !dialog.open) return;
+      if (account.phase !== "ready") return dialog.close();
+      const active = node("div", "family-list");
+      const archived = node("div", "family-list");
+      const hidden = account.archived;
+      const ids = Object.keys(account.names);
+      for (const id of ids) {
+        const name = account.names[id];
+        const removed = hidden.includes(id);
+        const item = node("div", "family-item");
+        const controls = node("div", "family-actions");
+        const action = (label, key) => {
+          const control = button(label, "quiet", () => edit(key, id));
+          control.setAttribute("aria-label", name + " " + label);
+          return control;
+        };
+        if (removed) controls.append(action("복원", "restore"));
+        else controls.append(action("이름 변경", "rename"), action("목록에서 빼기", "archive"));
+        item.append(node("strong", "", name), controls);
+        (removed ? archived : active).append(item);
       }
-      save.disabled = cancel.disabled = true;
-      save.textContent = "저장 중…";
-      try {
-        await cloud.renameProfiles(names, original);
-        dialog.close();
-      } catch (error) {
-        message.textContent = error.message === "names-changed"
-          ? "다른 기기에서 이름이 변경됐어요. 창을 닫고 다시 열어 주세요."
-          : "이름을 저장하지 못했어요. 연결을 확인해 주세요.";
-        save.disabled = cancel.disabled = false;
-        save.textContent = "저장";
+      const add = button("+ 자녀 추가", "primary", () => edit("add"));
+      const row = node("div", "profile-tools");
+      row.append(node("h3", "", "공부하는 자녀 " + (ids.length - hidden.length) + "명"), add);
+      body.replaceChildren(row, active);
+      if (hidden.length) body.append(node("h3", "", "보관 중 " + hidden.length + "명"), archived);
+      body.append(node("p", "family-note", "목록에서 빼도 학습과 복습 진도, 적립금, 출금 내역은 보관돼요."));
+    }
+
+    function edit(action, id) {
+      const original = account;
+      const name = id ? account.names[id] : "";
+      const entry = action === "add" || action === "rename";
+      const label = {add:"자녀 추가", rename:"이름 변경", archive:"목록에서 빼기", restore:"복원"}[action];
+      const help = {
+        add:"새 자녀는 8급부터 시작해요. 적립금과 출금액은 0원이에요.",
+        rename:"이름을 바꿔도 지금까지의 기록은 그대로예요.",
+        archive:name + " 프로필을 모든 기기의 공부 목록에서 뺄까요? 기록은 보관되고 나중에 복원할 수 있어요.",
+        restore:name + " 프로필을 공부 목록으로 복원할까요? 기존 기록으로 이어서 공부할 수 있어요.",
+      };
+      editing = true;
+      status.textContent = "";
+      const form = node("form", "withdraw-form");
+      form.append(node("h3", "", label), node("p", "", help[action]));
+      const input = node("input");
+      if (entry) {
+        const field = node("label", "", "자녀 이름 (최대 12자)");
+        field.htmlFor = input.id = "child-name";
+        input.maxLength = 12;
+        input.required = true;
+        input.autocomplete = "off";
+        input.value = name;
+        form.append(field, input);
       }
+      const error = node("p", "profile-error");
+      error.setAttribute("role", "alert");
+      const actions = node("div", "withdraw-controls");
+      const cancel = button("취소", "quiet", () => { editing = false; render(); });
+      const save = node("button", "primary", entry ? "저장" : label);
+      save.type = "submit";
+      actions.append(cancel, save);
+      form.append(error, actions);
+      form.onsubmit = async event => {
+        event.preventDefault();
+        if (saving) return;
+        saving = close.disabled = save.disabled = cancel.disabled = true;
+        error.textContent = "";
+        try {
+          await cloud.manageProfile(action, id, input.value, original);
+          editing = false;
+          status.textContent = (entry ? input.value.trim() : name) + " · " + label + " 완료";
+        } catch (reason) {
+          if (reason.message === "family-changed") {
+            editing = false;
+            status.textContent = "다른 기기에서 목록을 변경했어요. 새 목록을 확인해 주세요.";
+          } else if (reason.message === "verify-parent" || reason.code === "permission-denied") {
+            editing = false;
+            dialog.close();
+            cloudMessage.textContent = "자녀 관리를 다시 열어 Google 계정을 확인해 주세요.";
+            cloudMessage.hidden = false;
+          } else {
+            error.textContent = reason.message === "invalid-name"
+              ? "이름을 입력해 주세요. 보관 중인 이름과도 달라야 해요."
+              : "변경을 저장하지 못했어요. 연결을 확인해 주세요.";
+          }
+        } finally {
+          saving = close.disabled = save.disabled = cancel.disabled = false;
+          render();
+        }
+      };
+      body.replaceChildren(form);
+      (entry ? input : cancel).focus();
+      if (entry) input.select();
+    }
+    dialog.addEventListener("cancel", e => { if (saving) e.preventDefault(); });
+    dialog.addEventListener("close", () => {
+      cloud.closeManager();
+      dialog.remove();
     });
-    dialog.addEventListener("cancel", event => { if (save.disabled) event.preventDefault(); });
-    dialog.addEventListener("close", () => dialog.remove());
-    dialog.append(form);
+    dialog.addEventListener("family-update", render);
     app.append(dialog);
     dialog.showModal();
-    fields.primary.select();
+    render();
+  }
+
+  function profileCard(id) {
+    const card = button("", "profile-card", () => cloud.selectProfile(id));
+    card.dataset.learner = id;
+    const banner = node("span", "profile-banner");
+    const sky = node("span", "profile-sky");
+    sky.setAttribute("aria-hidden", "true");
+    banner.append(node("strong", "profile-name"), sky);
+    const stats = node("span", "profile-stats");
+    for (const [label, className] of [["익힌 한자", "profile-known"], ["누적 적립금", "profile-earned"]]) {
+      const row = node("span");
+      row.append(label, node("strong", className));
+      stats.append(row);
+    }
+    card.append(banner, stats, node("span", "profile-start", "공부 시작"));
+    return card;
   }
 
   function updateProfileCards() {
     const ready = account.phase === "ready" && Boolean(account.profiles);
     const message = app.querySelector(".profile-loading");
-    message.hidden = ready;
-    message.textContent = account.phase === "error" ? "프로필을 불러오지 못했어요. 다시 연결해 주세요." : "프로필을 불러오는 중…";
-    app.querySelector(".profile-grid").hidden = !ready;
-    app.querySelector(".edit-names").hidden = !ready;
+    const cards = app.querySelector(".profile-grid");
+    message.hidden = ready && account.profiles.length > 0;
+    message.textContent = ready ? "자녀 관리에서 공부할 자녀를 추가하거나 복원해 주세요."
+      : account.phase === "error" ? "프로필을 불러오지 못했어요. 다시 연결해 주세요." : "프로필을 불러오는 중…";
+    cards.hidden = !ready;
+    app.querySelector(".manage-children").hidden = !ready;
+    app.querySelector(".family-manager")?.dispatchEvent(new Event("family-update"));
     if (!ready) return;
+    const ids = account.profiles.map(p => p.id);
+    if (cards.children.length !== ids.length || ids.some((id, i) => cards.children[i].dataset.learner !== id)) {
+      cards.replaceChildren(...ids.map(profileCard));
+    }
     for (const {id, progressByLevel} of account.profiles) {
-      const card = app.querySelector('[data-learner="' + id + '"]');
+      const card = cards.querySelector('[data-learner="' + id + '"]');
       const saved = progressGroups.map(target => progressByLevel[target.id]);
       const known = progressGroups.reduce((count, target, index) =>
         count + completed(target.entries, saved[index]).length, 0);
@@ -328,26 +433,10 @@
     const page = node("section", "profile-picker");
     const heading = node("h1", "", "누가 공부할까요?");
     const tools = node("div", "profile-tools");
-    tools.append(heading, button("이름 변경", "quiet edit-names", editNames));
+    tools.append(heading, button("자녀 관리", "quiet manage-children", manageChildren));
     const loading = node("p", "profile-loading");
     loading.setAttribute("role", "status");
     const cards = node("div", "profile-grid");
-    for (const id of ["primary", "second"]) {
-      const card = button("", "profile-card", () => cloud.selectProfile(id));
-      card.dataset.learner = id;
-      const banner = node("span", "profile-banner");
-      const sky = node("span", "profile-sky");
-      sky.setAttribute("aria-hidden", "true");
-      banner.append(node("strong", "profile-name"), sky);
-      const stats = node("span", "profile-stats");
-      for (const [label, className] of [["익힌 한자", "profile-known"], ["누적 적립금", "profile-earned"]]) {
-        const row = node("span");
-        row.append(label, node("strong", className));
-        stats.append(row);
-      }
-      card.append(banner, stats, node("span", "profile-start", "공부 시작"));
-      cards.append(card);
-    }
     page.append(tools, loading, cards);
     setView("profiles", page);
     updateCloudPanel();
@@ -1328,7 +1417,7 @@
   showGrades(false);
   if (usesCloud) {
     updateCloudPanel();
-    import("./firebase-sync.js?v=review-cards-1").then(({connectDashboard}) => {
+    import("./firebase-sync.js?v=family-1").then(({connectDashboard}) => {
       cloud = connectDashboard(progressGroups, onAccountChange, {withProfiles:true});
       updateCloudPanel();
       updateHeader();
