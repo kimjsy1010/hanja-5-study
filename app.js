@@ -1,6 +1,6 @@
 (() => {
   const {modes, goal, prepare, emptyProgress, parseProgress, readProgress, streak, completed, makeQuestion,
-    rewardPlan, scoreAnswer, earnings, totalEarned, markId} = HanjaQuiz;
+    reviewSize, startReview, rewardPlan, scoreAnswer, earnings, totalEarned, markId} = HanjaQuiz;
   const withdrawalUnit = 1000;
   const withdrawalDate = new Intl.DateTimeFormat("ko-KR", {
     dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Seoul",
@@ -532,7 +532,8 @@
       const choice = button("", "grade-choice", () => selectGrade(candidate));
       choice.dataset.grade = candidate.id;
       const title = node("span", "grade-title");
-      const complete = node("span", "grade-complete", "완료");
+      const complete = node("span", "grade-complete", "✓ 복습");
+      complete.setAttribute("aria-label", "학습 완료, 복습하기");
       complete.hidden = true;
       const lock = node("span", "grade-lock");
       lock.setAttribute("role", "img");
@@ -581,6 +582,7 @@
   }
 
   function showHome(moveFocus = true) {
+    question = null;
     refreshProgress();
     const fragment = home.content.cloneNode(true);
     fragment.querySelector(".hero-copy").prepend(button("급수 선택", "grade-back", () => showGrades()));
@@ -591,6 +593,7 @@
       `글자마다 각 방향에서 연속 1·2·3회를 처음 달성할 때마다 ${rate}원씩 받아요. 양방향을 모두 마치면 보너스 ${bonus}원!`;
     fragment.getElementById("storage-note").replaceWith(storageNotice());
     const rewardLabel = grade.label;
+    let finished = 0;
     for (const mode of Object.keys(modes)) {
       fragment.querySelector(`[data-score-label="${mode}"]`).textContent =
         `${rewardLabel} · ${modes[mode].name}`;
@@ -602,8 +605,52 @@
         `${progressFor(grade.group) ? count : "—"} / ${entries.length}`;
       const start = fragment.querySelector(`[data-mode="${mode}"]`);
       start.disabled = !canStudy();
-      if (count === entries.length) start.textContent = `${modes[mode].name} 완료`;
-      start.addEventListener("click", () => nextQuestion(mode));
+      if (count === entries.length) {
+        finished++;
+        start.textContent = modes[mode].name + " 복습";
+        start.addEventListener("click", () => beginReview(mode, app.querySelector("#review-all")?.checked));
+      } else {
+        start.addEventListener("click", () => nextQuestion(mode));
+      }
+    }
+    if (finished) {
+      const allDone = finished === Object.keys(modes).length;
+      const hero = fragment.querySelector(".hero");
+      const help = fragment.querySelector(".hero-help");
+      if (allDone) {
+        fragment.getElementById("hero-title").textContent = grade.label + " 복습";
+        fragment.querySelector(".hero-label").textContent = "두 방향 모두 학습 완료";
+        help.textContent = `한 번에 ${reviewSize}문제씩 풀고, 틀린 글자만 다시 연습해요.`;
+        fragment.querySelector(".score-note").textContent = "복습은 적립 없이 진행해요. 기존 진도와 적립금은 그대로예요.";
+        const next = grades[grades.indexOf(grade) + 1];
+        if (next && canStudy(next)) {
+          fragment.querySelector(".storage-note").replaceWith(
+            button(next.label + " 공부하기", "quiet next-grade", () => selectGrade(next)));
+        } else {
+          fragment.querySelector(".storage-note").remove();
+        }
+      } else {
+        help.textContent = "완료한 방향은 적립 없이 복습할 수 있어요.";
+      }
+      if (grade !== grades[0]) {
+        hero.classList.add("has-review-scope");
+        const scopes = node("fieldset", "review-scope");
+        scopes.append(node("legend", "", "복습 범위"));
+        for (const [id, label, size] of [
+          ["review-grade", grade.label + " 신출", entries.length],
+          ["review-all", "시험 범위 전체", examEntries().length],
+        ]) {
+          const choice = node("label");
+          const radio = node("input");
+          radio.type = "radio";
+          radio.id = id;
+          radio.name = "review-scope";
+          radio.checked = id === "review-grade";
+          choice.append(radio, label, node("strong", "", size.toLocaleString("ko-KR") + "자"));
+          scopes.append(choice);
+        }
+        hero.querySelector(".hero-art").replaceWith(scopes);
+      }
     }
     setView("home", fragment);
     if (moveFocus) focus(document.getElementById("hero-title"));
@@ -685,19 +732,52 @@
       const next = grades[grades.indexOf(grade) + 1];
       if (next && canStudy(next)) page.append(button(next.label + " 공부하기", "primary", () => selectGrade(next)));
     }
-    page.append(button("내가 익힌 한자", "quiet", showLibrary),
+    page.append(button("적립 없이 복습하기", "quiet", () => beginReview(mode)),
+      button("내가 익힌 한자", "quiet", showLibrary),
       button("홈", "quiet", () => showHome()));
     setView("complete", page);
     focus(heading);
   }
 
-  function nextQuestion(mode) {
+  function examEntries() {
+    return grades.slice(0, grades.indexOf(grade) + 1).flatMap(item => item.entries);
+  }
+
+  function beginReview(mode, wholeExam = false) {
+    if (!canStudy() || completed(entries, progress, mode).length !== entries.length) return;
+    const pool = wholeExam ? examEntries() : entries;
+    nextQuestion(mode, startReview(pool, mode));
+  }
+
+  function reviewResults(round) {
+    question = null;
+    const page = node("section", "empty-panel completed-panel review-results");
+    const heading = node("h1", "", round.retry ? "오답 복습 결과" : "복습 결과");
+    page.append(node("p", "review-label", `${grade.label} · ${modes[round.mode].name} · 적립 없음`),
+      heading, node("p", "review-total", `${round.size}문제 중 ${round.correct}문제 정답`));
+    if (round.errors) {
+      page.append(button(`틀린 ${round.errors}자 다시 풀기`, "primary",
+        () => nextQuestion(round.mode, round.retryMissed())));
+    }
+    const label = round.left ? `다음 ${Math.min(reviewSize, round.left)}문제` : "처음부터 다시 복습";
+    page.append(button(label, round.errors ? "quiet" : "primary", () => {
+      if (round.left) nextQuestion(round.mode, round.next());
+      else beginReview(round.mode, round.scope > entries.length);
+    }), button("홈", "quiet", () => showHome()));
+    page.append(node("p", "review-foot", round.left
+      ? `전체 ${round.scope}자 중 ${round.left}자 남았어요. 홈으로 나가면 이번 복습은 끝나요.`
+      : `선택한 ${round.scope}자를 모두 풀었어요. 학습 진도와 적립금은 그대로예요.`));
+    setView("review-results", page);
+    focus(heading);
+  }
+
+  function nextQuestion(mode, review = null) {
     refreshProgress();
     if (!canStudy()) {
       showGrades();
       return;
     }
-    question = makeQuestion(entries, progress, mode);
+    question = review ? review.question() : makeQuestion(entries, progress, mode);
     if (!question) {
       renderComplete(mode);
       return;
@@ -708,13 +788,23 @@
     const toolbar = node("div", "quiz-toolbar");
     const progressLabel = node("p", "quiz-progress");
     const score = node("p", "quiz-score");
-    const scoreCount = node("strong", "", "0원");
-    scoreCount.dataset.correct = "total";
-    score.append("전체 누적 적립금 ", scoreCount);
+    if (review) {
+      page.classList.add("review-quiz");
+      score.append(node("strong", "", review.retry ? "오답 복습" : "복습"), " · 적립 없음");
+    } else {
+      const scoreCount = node("strong", "", "0원");
+      scoreCount.dataset.correct = "total";
+      score.append("전체 누적 적립금 ", scoreCount);
+    }
     const progressBar = node("progress", "quiz-progress-bar");
-    progressBar.max = entries.length;
-    progressBar.setAttribute("aria-label", "이 방향에서 익힌 한자 수");
+    progressBar.max = review ? review.size : entries.length;
+    progressBar.setAttribute("aria-label", review ? "이번에 푼 복습 문제 수" : "이 방향에서 익힌 한자 수");
     const update = () => {
+      if (review) {
+        progressLabel.textContent = `푼 문제 ${review.answered} / ${review.size}`;
+        progressBar.value = review.answered;
+        return;
+      }
       const count = completed(entries, progress, mode).length;
       progressLabel.textContent = `익힌 한자 ${count} / ${entries.length}`;
       progressBar.value = count;
@@ -731,8 +821,9 @@
     const list = node("div", "choices");
     const feedback = node("section", "feedback");
     feedback.hidden = true;
-    options = question.choices.map((entry, index) => {
-      const option = button("", "choice", () => reveal(question, entry, feedback, update));
+    const active = question;
+    options = active.choices.map((entry, index) => {
+      const option = button("", "choice", () => reveal(active, entry, feedback, update, review));
       option.append(node("span", "choice-number", index + 1),
         node("span", mode === "meaning" ? "choice-value hanja-choice" : "choice-value",
           mode === "meaning" ? entry.char : entry.label));
@@ -744,10 +835,22 @@
     focus(heading);
   }
 
-  async function reveal(active, selected, feedback, update) {
-    if (busy || answered || view !== "quiz") return;
+  async function reveal(active, selected, feedback, update, review) {
+    if (busy || answered || view !== "quiz" || active !== question) return;
     if (!canStudy()) {
       showGrades();
+      return;
+    }
+    // Stop before either the guest write or the Firestore answer transaction.
+    if (review) {
+      answered = true;
+      const correct = review.answer(selected);
+      const title = node("h2", "feedback-title", correct ? "정답이에요!" : "정답을 확인해 보세요");
+      const status = `이번 복습에서 ${review.correct}문제 정답 · ${review.errors}문제 오답`;
+      const end = review.answered === review.size;
+      const proceed = button(end ? "복습 결과 보기" : "다음 문제", "primary",
+        () => end ? reviewResults(review) : nextQuestion(active.mode, review));
+      showFeedback(active, selected, feedback, update, title, status, proceed);
       return;
     }
     busy = true;
@@ -788,6 +891,15 @@
         ? "두 방향 모두 완료했어요. ‘내가 익힌 한자’에 추가됐어요."
         : "3회 연속 정답이에요. 이 방향의 출제에서 빠집니다.")
       : (correct ? `이 글자에서 ${count}회 연속 정답` : "연속 정답은 다시 0회예요. 적립금은 그대로예요.");
+    const continueButton = next
+      ? button(next.label + " 공부하기", "primary", () => selectGrade(next))
+      : button(cleared ? "완료 화면 보기" : "다음 문제", "primary", () => nextQuestion(active.mode));
+    showFeedback(active, selected, feedback, update, title,
+      next ? next.label + "이 열렸어요!" : status, continueButton);
+  }
+
+  function showFeedback(active, selected, feedback, update, title, status, continueButton) {
+    const correct = selected.id === active.answer.id;
     feedback.className = `feedback ${correct ? "correct" : "incorrect"}`;
     const details = node("div", "feedback-details");
     details.tabIndex = 0;
@@ -796,10 +908,7 @@
     details.append(studyEntry(active.answer, "정답"));
     if (!correct) details.append(studyEntry(selected, "내가 고른 답"));
     if (!account.uid && !storageAvailable) details.append(storageNotice());
-    const continueButton = next
-      ? button(next.label + " 공부하기", "primary", () => selectGrade(next))
-      : button(cleared ? "완료 화면 보기" : "다음 문제", "primary", () => nextQuestion(active.mode));
-    feedback.replaceChildren(title, node("p", "feedback-status", next ? next.label + "이 열렸어요!" : status),
+    feedback.replaceChildren(title, node("p", "feedback-status", status),
       details, continueButton);
     for (const [index, option] of options.entries()) {
       const entry = active.choices[index];

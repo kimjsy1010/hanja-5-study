@@ -140,6 +140,10 @@
     const available = entries.filter(({id}) => streak(progress, mode, id) < goal);
     if (available.length === 0) return null;
     const answer = available[Math.floor(random() * available.length)];
+    return questionFor(entries, answer, mode, random);
+  }
+
+  function questionFor(entries, answer, mode, random) {
     const answerLabel = normalize(answer.label);
     const candidates = shuffle(entries.filter(entry =>
       entry.written !== answer.written &&
@@ -158,6 +162,35 @@
     return {mode, answer, choices: shuffle(choices, random)};
   }
 
+  // A review owns a shuffled deck, never a reference to a learner's saved progress.
+  const reviewSize = 20;
+  function startReview(pool, mode, random = Math.random) {
+    const remaining = shuffle([...pool], random);
+    function round(targets, retry) {
+      const missed = [];
+      let index = 0;
+      return {
+        mode, retry, size: targets.length, scope: pool.length, left: remaining.length,
+        get answered() { return index; },
+        get correct() { return index - missed.length; },
+        get errors() { return missed.length; },
+        question() { return questionFor(pool, targets[index], mode, random); },
+        answer(selected) {
+          const entry = targets[index++];
+          if (selected.id === entry.id) return true;
+          missed.push(entry);
+          return false;
+        },
+        retryMissed() { return round(shuffle([...missed], random), true); },
+        next: nextRound,
+      };
+    }
+    function nextRound() {
+      return round(remaining.splice(0, reviewSize), false);
+    }
+    return nextRound();
+  }
+
   globalThis.HanjaQuiz = {modes, goal, prepare, emptyProgress, readCorrectCounts, readProgress, parseProgress,
-    streak, record, completed, makeQuestion, rewardPlan, scoreAnswer, earnings, totalEarned, markId};
+    streak, record, completed, makeQuestion, reviewSize, startReview, rewardPlan, scoreAnswer, earnings, totalEarned, markId};
 })();

@@ -208,7 +208,7 @@ button:disabled { cursor: default; }
 @media (hover: hover) {
   .grade-choice:enabled:hover { border-color: var(--blue); box-shadow: inset 0 0 0 1px var(--blue); }
 }
-.grade-choice strong { font-size: clamp(1.45rem, 2.8vw, 2.1rem); line-height: 1.18; }
+.grade-choice strong { font-size: clamp(1.45rem, 2.8vw, 2.1rem); line-height: 1.18; white-space: nowrap; }
 .grade-scope { font-size: clamp(.875rem, 1.4vw, 1rem); color: var(--muted); }
 .grade-mastery { font-size: clamp(.875rem, 1.35vw, 1.05rem); color: var(--ink); }
 .grade-mastery b { color: var(--blue); font-size: 1.15em; font-variant-numeric: tabular-nums; }
@@ -244,10 +244,10 @@ button:disabled { cursor: default; }
   .grade-wallet { padding: 8px 14px; row-gap: 4px; }
   .wallet-tile { padding-block: 4px; }
   .wallet-amount { font-size: 1.4rem; }
-  .grade-choice { padding: 10px; gap: 2px; }
+  .grade-choice { padding: 6px 10px; gap: 2px; }
   .grade-choice strong { font-size: 1.5rem; }
   .grade-grid { gap: 10px; }
-  .grade-reward { margin-top: 2px; }
+  .grade-reward { margin-top: 2px; line-height: 1.25; }
 }
 @media (min-width: 760px) and (max-width: 880px) {
   .grade-choice { padding-inline: 9px; }
@@ -338,6 +338,40 @@ progress::-moz-progress-bar { background: var(--accent, var(--blue)); border-rad
 .empty-panel p { margin: 5px 0 16px; }
 .completed-panel { max-width: 640px; margin: auto; }
 .completed-panel button { margin: 4px; }
+.review-scope { min-width: 0; border: 0; padding: 0; margin: 0; }
+.review-scope legend { font-weight: 700; padding: 0; color: #ffdc9e; }
+.review-scope label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  margin-top: 8px;
+  min-height: 50px;
+  background: #ffffff10;
+  border: 1px solid #ffffff70;
+  border-radius: 12px;
+  cursor: pointer;
+  word-break: keep-all;
+}
+.review-scope label:has(:checked) { background: white; color: var(--ink); }
+.review-scope label:has(:focus-visible) { outline: 3px solid #ffdc9e; outline-offset: 2px; }
+.review-scope input { margin: 0; flex: none; width: 19px; height: 19px; accent-color: var(--green); }
+.review-scope strong { margin-left: auto; white-space: nowrap; }
+.next-grade { display: block; margin: 12px auto 0; }
+.review-quiz .quiz-score { background: #fff1cf; color: #694317; }
+body:has(.review-quiz, .review-results) .cloud-panel { display: none; }
+.review-results .review-label { color: var(--green); font-weight: 700; }
+.review-results .review-total { font-size: 1.4rem; font-weight: 700; margin: 12px 0 22px; }
+.review-results .review-foot { margin: 20px 0 0; color: var(--muted); word-break: keep-all; }
+.review-results button { min-height: 52px; }
+@media (max-width: 759px) {
+  .hero.has-review-scope { grid-template-columns: 1fr; gap: 16px; }
+}
+@media (min-width: 760px) and (max-width: 930px) {
+  .grade-complete { font-size: .75rem; padding-inline: 4px; }
+  .hero.has-review-scope { padding: 15px; }
+  .review-scope label { padding-inline: 7px; gap: 5px; font-size: .92rem; }
+}
 
 @media (min-width: 760px) and (min-height: 480px) and (orientation: landscape) {
   .header-inner, .app-shell, .cloud-panel { width: min(100% - 40px, 1180px); }
@@ -373,6 +407,10 @@ progress::-moz-progress-bar { background: var(--accent, var(--blue)); border-rad
   .mode-card progress { margin-bottom: 12px; }
   .mode-card .primary, .feedback .primary { min-height: 58px; font-size: 1.23rem; }
   .app-shell > .storage-note { grid-area: storage; margin-top: 2px; }
+  .app-shell > .next-grade { grid-area: storage; justify-self: end; margin: 0; }
+  .review-quiz .quiz-toolbar { grid-column: 1 / -1; margin-right: 195px; }
+  .review-quiz .quiz-score { grid-column: 2; }
+  .mode-card > p { word-break: keep-all; }
 
   .quiz {
     display: grid;
@@ -474,4 +512,20 @@ progress::-moz-progress-bar { background: var(--accent, var(--blue)); border-rad
   .brand-mark { width: 30px; height: 30px; flex-basis: 30px; }
   .choice-number { width: 22px; height: 22px; flex-basis: 22px; }
   .choice-status { display: none; }
+}
+
+@media (min-width: 760px) and (max-width: 900px) and (orientation: landscape) {
+  .grade-choice { padding-inline: 6px; }
+  .grade-mastery { letter-spacing: -.03em; white-space: nowrap; }
+  .grade-mastery b { font-size: 1em; }
+  .mode-card { padding: 14px; }
+  .mode-card h2 { font-size: 1.35rem; }
+  .mode-card .primary { padding-inline: 8px; font-size: 1.1rem; }
+  .score-card > div { padding-inline: 8px; }
+  .score-card span { font-size: .875rem; }
+  .review-scope label { letter-spacing: -.025em; padding-inline: 5px; gap: 4px; }
+}
+@media (max-width: 600px) {
+  .score-card span { word-break: keep-all; }
+  .review-results button { width: calc(100% - 8px); }
 }
